@@ -52,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -62,6 +63,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import de.letheapp.nocturn.data.db.AlarmEntity
@@ -426,6 +430,21 @@ private fun ExactAlarmPermissionBanner() {
     val alarmManager = remember { context.getSystemService(android.app.AlarmManager::class.java) }
     var granted by remember { mutableStateOf(alarmManager?.canScheduleExactAlarms() ?: true) }
 
+    // Android kann diese Berechtigung automatisch wieder entziehen, wenn die App eine Weile
+    // nicht direkt geöffnet wurde (ein Widget-Tap zählt dabei nicht als "Nutzung"). Ohne diesen
+    // Check würde das z.B. die Tick-Kette des Uhr-Widgets lautlos auf einen ungenauen Alarm
+    // zurückfallen lassen, statt es hier sichtbar zu machen.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                granted = alarmManager?.canScheduleExactAlarms() ?: true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     if (!granted) {
         Card(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
             Row(
@@ -433,7 +452,8 @@ private fun ExactAlarmPermissionBanner() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Für pünktliches Klingeln wird die Berechtigung für exakte Alarme benötigt.",
+                    text = "Für pünktliches Klingeln und ein live aktualisierendes Uhr-Widget wird die " +
+                        "Berechtigung für exakte Alarme benötigt.",
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = {

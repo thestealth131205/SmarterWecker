@@ -82,7 +82,19 @@ class ClockWidgetProvider : AppWidgetProvider() {
     @Inject lateinit var calendarRepository: CalendarRepository
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        appWidgetIds.forEach { refreshWidget(context, appWidgetManager, it) }
+        // Ein einzelnes goAsync() fuer alle Widget-Instanzen zusammen statt eines pro Instanz:
+        // goAsync() darf pro onReceive()/onUpdate()-Dispatch nur EINMAL aufgerufen werden - bei
+        // zwei oder mehr angelegten Uhr-Widgets warf ein zweiter Aufruf bisher eine
+        // IllegalStateException, die die gesamte forEach-Schleife samt nachfolgendem
+        // scheduleNextClockTick() abbrach und die Tick-Kette dauerhaft einfrieren liess.
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                appWidgetIds.forEach { refreshWidgetData(context, appWidgetManager, it) }
+            } finally {
+                pendingResult.finish()
+            }
+        }
         scheduleTicks(context)
     }
 
@@ -103,14 +115,25 @@ class ClockWidgetProvider : AppWidgetProvider() {
                 }
             }
             ACTION_DATA_TICK -> {
+                // Ein einzelnes goAsync() fuer alle Widget-Instanzen (siehe onUpdate-Kommentar) -
+                // vorher rief refreshWidget() goAsync() pro Instanz auf, was bei 2+ Widgets mit
+                // einer IllegalStateException crashte und dadurch scheduleNextClockTick() am
+                // Ende NIE erreichte, obwohl das als "Selbstheilung" gedacht war.
+                val pendingResult = goAsync()
                 val appWidgetManager = AppWidgetManager.getInstance(context)
                 val ids = appWidgetManager.getAppWidgetIds(ComponentName(context, ClockWidgetProvider::class.java))
-                ids.forEach { refreshWidget(context, appWidgetManager, it) }
-                // Selbstheilung: Falls die minuetliche Tick-Kette aus irgendeinem Grund (Prozess
-                // vom System beendet, bevor der naechste Tick geplant wurde, Exact-Alarm-Quota, ...)
-                // abgerissen ist, laeuft dieser 20-Minuten-Takt trotzdem weiter und setzt die Kette
-                // hier wieder in Gang, statt dass die Uhrzeit dauerhaft eingefroren bleibt.
-                scheduleNextClockTick(context)
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        ids.forEach { refreshWidgetData(context, appWidgetManager, it) }
+                    } finally {
+                        // Selbstheilung: Falls die minuetliche Tick-Kette aus irgendeinem Grund
+                        // (Prozess vom System beendet, bevor der naechste Tick geplant wurde,
+                        // Exact-Alarm-Quota, ...) abgerissen ist, laeuft dieser 20-Minuten-Takt
+                        // trotzdem weiter und setzt die Kette hier wieder in Gang.
+                        scheduleNextClockTick(context)
+                        pendingResult.finish()
+                    }
+                }
             }
         }
     }
@@ -139,20 +162,13 @@ class ClockWidgetProvider : AppWidgetProvider() {
         appWidgetManager.partiallyUpdateAppWidget(widgetId, views)
     }
 
-    private fun refreshWidget(context: Context, appWidgetManager: AppWidgetManager, widgetId: Int) {
-        val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val locationId = ClockWidgetConfigureActivity.locationIdFor(context, widgetId)
-                val alignment = ClockWidgetConfigureActivity.alignmentFor(context, widgetId)
-                val weather = runCatching { weatherRepository.currentWeather(locationId) }.getOrNull()
-                val agenda = runCatching { calendarRepository.getUpcomingAgendaForWidget(AGENDA_SHOWN_COUNT) }
-                    .getOrNull() ?: WidgetAgenda(emptyList(), 0)
-                updateWidget(context, appWidgetManager, widgetId, alignment, weather?.let { "${it.emoji} ${it.temperatureCelsius}°" }, agenda)
-            } finally {
-                pendingResult.finish()
-            }
-        }
+    private suspend fun refreshWidgetData(context: Context, appWidgetManager: AppWidgetManager, widgetId: Int) {
+        val locationId = ClockWidgetConfigureActivity.locationIdFor(context, widgetId)
+        val alignment = ClockWidgetConfigureActivity.alignmentFor(context, widgetId)
+        val weather = runCatching { weatherRepository.currentWeather(locationId) }.getOrNull()
+        val agenda = runCatching { calendarRepository.getUpcomingAgendaForWidget(AGENDA_SHOWN_COUNT) }
+            .getOrNull() ?: WidgetAgenda(emptyList(), 0)
+        updateWidget(context, appWidgetManager, widgetId, alignment, weather?.let { "${it.emoji} ${it.temperatureCelsius}°" }, agenda)
     }
 
     private fun updateWidget(
