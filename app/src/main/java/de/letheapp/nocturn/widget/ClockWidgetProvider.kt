@@ -115,6 +115,14 @@ class ClockWidgetProvider : AppWidgetProvider() {
                 }
             }
             ACTION_DATA_TICK -> {
+                // Selbstheilung zuerst und synchron, unabhaengig vom eigentlichen Refresh:
+                // refreshWidgetData() haengt an Netzwerk (Wetter, bis zu 8s Timeout) und DB-
+                // Abfragen - haengt sich das innerhalb des goAsync()-Zeitbudgets auf, zaehlt das
+                // als Broadcast-ANR und wird von Android mit Force-Stop/Restriktion quittiert,
+                // was saemtliche AlarmManager-Eintraege (inkl. des Minuten-Takts) loescht. Die
+                // Selbstheilung darf deshalb nicht erst im finally NACH diesem Refresh laufen,
+                // sonst reisst ein haengender Refresh genau die Kette ab, die ihn reparieren soll.
+                scheduleNextClockTick(context)
                 // Ein einzelnes goAsync() fuer alle Widget-Instanzen (siehe onUpdate-Kommentar) -
                 // vorher rief refreshWidget() goAsync() pro Instanz auf, was bei 2+ Widgets mit
                 // einer IllegalStateException crashte und dadurch scheduleNextClockTick() am
@@ -126,11 +134,6 @@ class ClockWidgetProvider : AppWidgetProvider() {
                     try {
                         ids.forEach { refreshWidgetData(context, appWidgetManager, it) }
                     } finally {
-                        // Selbstheilung: Falls die minuetliche Tick-Kette aus irgendeinem Grund
-                        // (Prozess vom System beendet, bevor der naechste Tick geplant wurde,
-                        // Exact-Alarm-Quota, ...) abgerissen ist, laeuft dieser 20-Minuten-Takt
-                        // trotzdem weiter und setzt die Kette hier wieder in Gang.
-                        scheduleNextClockTick(context)
                         pendingResult.finish()
                     }
                 }
