@@ -2,6 +2,7 @@ package de.letheapp.nocturn.ui
 
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.WbSunny
@@ -17,20 +18,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 
-/** Die drei gleichrangigen Hauptbereiche der App, erreichbar über die untere Tab-Leiste, in
+/** Die vier gleichrangigen Hauptbereiche der App, erreichbar über die untere Tab-Leiste, in
  *  dieser festen Reihenfolge – wird auch für den Swipe-Wechsel auf der Tab-Leiste genutzt. */
 enum class NocturnTab {
     WECKER,
     WETTER,
-    KALENDER
+    KALENDER,
+    AUFGABEN
 }
 
-private val TAB_ORDER = listOf(NocturnTab.WECKER, NocturnTab.WETTER, NocturnTab.KALENDER)
+private val TAB_ORDER = listOf(NocturnTab.WECKER, NocturnTab.WETTER, NocturnTab.KALENDER, NocturnTab.AUFGABEN)
 private const val BOTTOM_BAR_SWIPE_THRESHOLD_PX = 80f
 
 /**
- * Untere Tab-Leiste (Wecker/Wetter/Kalender) nach dem Vorbild gängiger Schichtplan-Apps –
- * macht die drei Hauptbereiche jederzeit mit einem Tap erreichbar, statt sie nur über
+ * Untere Tab-Leiste (Wecker/Wetter/Kalender/Aufgaben) nach dem Vorbild gängiger Schichtplan-Apps –
+ * macht die vier Hauptbereiche jederzeit mit einem Tap erreichbar, statt sie nur über
  * Icons/Menüs in der jeweiligen Titelleiste zu verschachteln. Zusätzlich per Wischen auf der
  * Leiste selbst zwischen den Tabs wechselbar — bewusst nur hier, damit Wischen im jeweiligen
  * Bildschirminhalt (z. B. Monatswechsel im Kalender) ungestört bleibt.
@@ -75,6 +77,12 @@ fun NocturnBottomBar(selected: NocturnTab, onSelect: (NocturnTab) -> Unit) {
             onClick = { onSelect(NocturnTab.KALENDER) },
             icon = { Icon(Icons.Filled.CalendarMonth, contentDescription = null) },
             label = { Text("Kalender") }
+        )
+        NavigationBarItem(
+            selected = selected == NocturnTab.AUFGABEN,
+            onClick = { onSelect(NocturnTab.AUFGABEN) },
+            icon = { Icon(Icons.AutoMirrored.Filled.ListAlt, contentDescription = null) },
+            label = { Text("Aufgaben") }
         )
     }
 }

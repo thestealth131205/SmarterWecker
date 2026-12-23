@@ -331,6 +331,10 @@ class NocturnScheduleController extends Controller {
 		bool $allDay = true,
 		bool $completed = false,
 		string $color = '#4CAF50',
+		int $priority = 0,
+		?int $listId = null,
+		?int $recurrenceIntervalDays = null,
+		bool $recurrenceAfterCompletion = false,
 		?int $updatedAt = null,
 	): JsonResponse {
 		if (($response = $this->requireUser()) !== null) {
@@ -348,6 +352,10 @@ class NocturnScheduleController extends Controller {
 				$allDay,
 				$completed,
 				$color,
+				$priority,
+				$listId,
+				$recurrenceIntervalDays,
+				$recurrenceAfterCompletion,
 				$updatedAt,
 			);
 			return JsonResponse::success($task);
@@ -370,6 +378,108 @@ class NocturnScheduleController extends Controller {
 			return JsonResponse::success();
 		} catch (ServiceException $e) {
 			$this->logger->error('Could not delete NocTurn task', ['exception' => $e]);
+			return JsonResponse::fail($e->getMessage(), Http::STATUS_INTERNAL_SERVER_ERROR);
+		}
+	}
+
+	/**
+	 * @NoAdminRequired
+	 *
+	 * Creates or edits a single checklist item of a task.
+	 */
+	public function upsertSubtask(
+		?string $uid,
+		string $taskUid,
+		string $title,
+		bool $completed = false,
+		int $sortOrder = 0,
+		?int $updatedAt = null,
+	): JsonResponse {
+		if (($response = $this->requireUser()) !== null) {
+			return $response;
+		}
+
+		try {
+			$subtask = $this->service->upsertSubtask(
+				$this->userId,
+				$uid,
+				$taskUid,
+				$title,
+				$completed,
+				$sortOrder,
+				$updatedAt,
+			);
+			return JsonResponse::success($subtask);
+		} catch (ServiceException $e) {
+			$this->logger->error('Could not save NocTurn subtask', ['exception' => $e]);
+			return JsonResponse::fail($e->getMessage(), Http::STATUS_INTERNAL_SERVER_ERROR);
+		}
+	}
+
+	/**
+	 * @NoAdminRequired
+	 */
+	public function deleteSubtask(string $uid): JsonResponse {
+		if (($response = $this->requireUser()) !== null) {
+			return $response;
+		}
+
+		try {
+			$this->service->deleteSubtask($this->userId, $uid);
+			return JsonResponse::success();
+		} catch (ServiceException $e) {
+			$this->logger->error('Could not delete NocTurn subtask', ['exception' => $e]);
+			return JsonResponse::fail($e->getMessage(), Http::STATUS_INTERNAL_SERVER_ERROR);
+		}
+	}
+
+	/**
+	 * @NoAdminRequired
+	 *
+	 * Creates or edits a single reminder (notification or e-mail) of a task.
+	 */
+	public function upsertTaskReminder(
+		?string $uid,
+		string $taskUid,
+		int $minutesBefore,
+		string $channel = 'notification',
+		?string $emailAddress = null,
+		?int $updatedAt = null,
+	): JsonResponse {
+		if (($response = $this->requireUser()) !== null) {
+			return $response;
+		}
+
+		try {
+			$reminder = $this->service->upsertTaskReminder(
+				$this->userId,
+				$uid,
+				$taskUid,
+				$minutesBefore,
+				$channel,
+				$emailAddress,
+				$updatedAt,
+			);
+			return JsonResponse::success($reminder);
+		} catch (ServiceException $e) {
+			$this->logger->error('Could not save NocTurn task reminder', ['exception' => $e]);
+			return JsonResponse::fail($e->getMessage(), Http::STATUS_INTERNAL_SERVER_ERROR);
+		}
+	}
+
+	/**
+	 * @NoAdminRequired
+	 */
+	public function deleteTaskReminder(string $uid): JsonResponse {
+		if (($response = $this->requireUser()) !== null) {
+			return $response;
+		}
+
+		try {
+			$this->service->deleteTaskReminder($this->userId, $uid);
+			return JsonResponse::success();
+		} catch (ServiceException $e) {
+			$this->logger->error('Could not delete NocTurn task reminder', ['exception' => $e]);
 			return JsonResponse::fail($e->getMessage(), Http::STATUS_INTERNAL_SERVER_ERROR);
 		}
 	}

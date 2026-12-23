@@ -30,6 +30,25 @@ const jobs = computed<NocturnJob[]>(() => nocturnScheduleStore.allJobs)
 const sharedWithMe = computed(() => nocturnScheduleStore.sharedWithMe)
 const tasks = computed(() => nocturnScheduleStore.allTasks)
 
+const PRIORITY_COLORS = { 1: '#4CAF50', 2: '#FF9800', 3: '#F44336' }
+
+/**
+ * @param {import('@/models/nocturnTask.js').default} task
+ * @return {string|null} CSS color for the priority dot, or null for "none"
+ */
+function priorityColor(task) {
+	return PRIORITY_COLORS[task.priority] ?? null
+}
+
+/**
+ * @param {import('@/models/nocturnTask.js').default} task
+ * @return {string} e.g. "2/5", or '' if the task has no subtasks
+ */
+function subtaskProgressLabel(task) {
+	const progress = nocturnScheduleStore.subtaskProgressForTask(task.uid)
+	return progress.total > 0 ? `${progress.done}/${progress.total}` : ''
+}
+
 function openNewTask() {
 	taskModalTarget.value = NocturnTask.createDefault()
 	taskModalIsNew.value = true
@@ -126,6 +145,8 @@ onMounted(async () => {
 				@click="openEditTask(task)">
 				{{ task.title }}
 			</span>
+			<span v-if="priorityColor(task)" class="nocturn-schedule-list__task-priority" :style="{ backgroundColor: priorityColor(task) }" />
+			<span v-if="subtaskProgressLabel(task)" class="nocturn-schedule-list__task-subtasks">{{ subtaskProgressLabel(task) }}</span>
 			<button class="nocturn-schedule-list__task-delete" :aria-label="t('nocturnkalender', 'Delete')" @click="removeTask(task)">
 				<DeleteIcon :size="16" />
 			</button>
@@ -233,6 +254,19 @@ onMounted(async () => {
 				text-decoration: line-through;
 				color: var(--color-text-maxcontrast);
 			}
+		}
+
+		&-priority {
+			width: 8px;
+			height: 8px;
+			border-radius: 50%;
+			flex-shrink: 0;
+		}
+
+		&-subtasks {
+			font-size: 0.85em;
+			color: var(--color-text-maxcontrast);
+			flex-shrink: 0;
 		}
 
 		&-delete {

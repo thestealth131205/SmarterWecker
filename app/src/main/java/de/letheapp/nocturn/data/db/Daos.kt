@@ -325,6 +325,10 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE dueEpochDay BETWEEN :fromEpochDay AND :toEpochDay ORDER BY completed, dueEpochMillis")
     fun observeRange(fromEpochDay: Long, toEpochDay: Long): Flow<List<TaskEntity>>
 
+    /** Für den eigenständigen Aufgaben-Tab: alle Aufgaben, unabhängig vom Fälligkeitstag. */
+    @Query("SELECT * FROM tasks ORDER BY completed, priority DESC, dueEpochDay, dueEpochMillis")
+    fun observeAll(): Flow<List<TaskEntity>>
+
     /** Für den Nextcloud-Schedule-Sync: alle Aufgaben, unabhängig vom Fälligkeitstag. */
     @Query("SELECT * FROM tasks")
     suspend fun getAllOnce(): List<TaskEntity>
@@ -336,6 +340,14 @@ interface TaskDao {
     @Query("DELETE FROM tasks WHERE dueEpochDay = :epochDay")
     suspend fun deleteForDate(epochDay: Long)
 
+    /** Für die automatische Erledigung beim regulären Beenden eines Weckers, siehe [TaskEntity.linkedAlarmId]. */
+    @Query("SELECT * FROM tasks WHERE linkedAlarmId = :alarmId")
+    suspend fun getByLinkedAlarmId(alarmId: Long): List<TaskEntity>
+
+    /** Entfernt die Verknüpfung (nicht die Aufgabe selbst), wenn der verknüpfte Wecker gelöscht wird. */
+    @Query("UPDATE tasks SET linkedAlarmId = NULL WHERE linkedAlarmId = :alarmId")
+    suspend fun clearLinkedAlarmId(alarmId: Long)
+
     @Insert
     suspend fun insert(task: TaskEntity): Long
 
@@ -344,6 +356,83 @@ interface TaskDao {
 
     @Delete
     suspend fun delete(task: TaskEntity)
+
+    // Unteraufgaben (Subtasks) — siehe PLAN_KALENDER_AUSBAU.md Teil B
+
+    @Query("SELECT * FROM subtasks WHERE taskId = :taskId ORDER BY sortOrder")
+    fun observeSubtasks(taskId: Long): Flow<List<SubtaskEntity>>
+
+    @Query("SELECT * FROM subtasks WHERE taskId = :taskId ORDER BY sortOrder")
+    suspend fun getSubtasksOnce(taskId: Long): List<SubtaskEntity>
+
+    /** Für den Nextcloud-Schedule-Sync: alle Unteraufgaben, unabhängig von der übergeordneten Aufgabe. */
+    @Query("SELECT * FROM subtasks")
+    suspend fun getAllSubtasksOnce(): List<SubtaskEntity>
+
+    /** Fortschritts-Badge ("2/5") in der Aufgaben-Tab-Übersicht, ohne pro Zeile einen eigenen Flow zu öffnen. */
+    @Query(
+        """
+        SELECT taskId, COUNT(*) as total, SUM(CASE WHEN completed THEN 1 ELSE 0 END) as completedCount
+        FROM subtasks
+        GROUP BY taskId
+        """
+    )
+    fun observeSubtaskCounts(): Flow<List<SubtaskCountRow>>
+
+    @Insert
+    suspend fun insertSubtask(subtask: SubtaskEntity): Long
+
+    @Update
+    suspend fun updateSubtask(subtask: SubtaskEntity)
+
+    @Delete
+    suspend fun deleteSubtask(subtask: SubtaskEntity)
+
+    // Mehrfach-Erinnerungen — 1:1 das Muster von AppointmentDaos Erinnerungs-Methoden
+
+    @Query("SELECT * FROM task_reminders WHERE taskId = :taskId")
+    fun observeTaskReminders(taskId: Long): Flow<List<TaskReminderEntity>>
+
+    @Query("SELECT * FROM task_reminders WHERE taskId = :taskId")
+    suspend fun getTaskRemindersOnce(taskId: Long): List<TaskReminderEntity>
+
+    /** Für den `BootReceiver`: alle Erinnerungen, um ihre `AlarmManager`-Alarme nach einem Neustart neu zu planen. */
+    @Query("SELECT * FROM task_reminders")
+    suspend fun getAllTaskReminders(): List<TaskReminderEntity>
+
+    @Query("SELECT * FROM task_reminders WHERE id = :id")
+    suspend fun getTaskReminderById(id: Long): TaskReminderEntity?
+
+    @Insert
+    suspend fun insertTaskReminder(reminder: TaskReminderEntity): Long
+
+    @Delete
+    suspend fun deleteTaskReminder(reminder: TaskReminderEntity)
+}
+
+/** Projektion für [TaskDao.observeSubtaskCounts]. */
+data class SubtaskCountRow(
+    val taskId: Long,
+    val total: Int,
+    val completedCount: Int
+)
+
+@Dao
+interface TaskListDao {
+    @Query("SELECT * FROM task_lists ORDER BY sortOrder, name")
+    fun observeAll(): Flow<List<TaskListEntity>>
+
+    @Query("SELECT * FROM task_lists WHERE id = :id")
+    suspend fun getById(id: Long): TaskListEntity?
+
+    @Insert
+    suspend fun insert(list: TaskListEntity): Long
+
+    @Update
+    suspend fun update(list: TaskListEntity)
+
+    @Delete
+    suspend fun delete(list: TaskListEntity)
 }
 
 @Dao

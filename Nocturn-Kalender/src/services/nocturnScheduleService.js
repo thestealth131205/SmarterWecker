@@ -200,6 +200,10 @@ export async function saveTask(task) {
 		allDay: task.allDay,
 		completed: task.completed,
 		color: task.color,
+		priority: task.priority,
+		listId: task.listId,
+		recurrenceIntervalDays: task.recurrenceIntervalDays,
+		recurrenceAfterCompletion: task.recurrenceAfterCompletion,
 		updatedAt: task.updatedAt,
 	})
 	return response.data.data
@@ -212,6 +216,66 @@ export async function saveTask(task) {
 export async function deleteTask(uid) {
 	logger.debug('Deleting NocTurn task', { uid })
 	const url = generateUrl('/apps/nocturnkalender/v1/nocturn/tasks/{uid}', { uid })
+
+	await axios.delete(url)
+}
+
+/**
+ * @param {import('@/models/nocturnSubtask.js').default} subtask
+ * @return {Promise<object>} Saved subtask as returned by the server
+ */
+export async function saveSubtask(subtask) {
+	logger.debug('Saving NocTurn subtask', { subtask })
+	const url = generateUrl('/apps/nocturnkalender/v1/nocturn/subtasks')
+
+	const response = await axios.post(url, {
+		uid: subtask.uid,
+		taskUid: subtask.taskUid,
+		title: subtask.title,
+		completed: subtask.completed,
+		sortOrder: subtask.sortOrder,
+		updatedAt: subtask.updatedAt,
+	})
+	return response.data.data
+}
+
+/**
+ * @param {string} uid
+ * @return {Promise<void>}
+ */
+export async function deleteSubtask(uid) {
+	logger.debug('Deleting NocTurn subtask', { uid })
+	const url = generateUrl('/apps/nocturnkalender/v1/nocturn/subtasks/{uid}', { uid })
+
+	await axios.delete(url)
+}
+
+/**
+ * @param {import('@/models/nocturnTaskReminder.js').default} reminder
+ * @return {Promise<object>} Saved reminder as returned by the server
+ */
+export async function saveTaskReminder(reminder) {
+	logger.debug('Saving NocTurn task reminder', { reminder })
+	const url = generateUrl('/apps/nocturnkalender/v1/nocturn/task-reminders')
+
+	const response = await axios.post(url, {
+		uid: reminder.uid,
+		taskUid: reminder.taskUid,
+		minutesBefore: reminder.minutesBefore,
+		channel: reminder.channel,
+		emailAddress: reminder.emailAddress,
+		updatedAt: reminder.updatedAt,
+	})
+	return response.data.data
+}
+
+/**
+ * @param {string} uid
+ * @return {Promise<void>}
+ */
+export async function deleteTaskReminder(uid) {
+	logger.debug('Deleting NocTurn task reminder', { uid })
+	const url = generateUrl('/apps/nocturnkalender/v1/nocturn/task-reminders/{uid}', { uid })
 
 	await axios.delete(url)
 }

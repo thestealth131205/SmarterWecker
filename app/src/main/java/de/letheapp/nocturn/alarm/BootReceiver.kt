@@ -8,7 +8,9 @@ import android.content.Intent
 import dagger.hilt.android.AndroidEntryPoint
 import de.letheapp.nocturn.calendar.AppointmentReminderScheduler
 import de.letheapp.nocturn.calendar.ShiftWakeupAlarmSyncer
+import de.letheapp.nocturn.calendar.TaskReminderScheduler
 import de.letheapp.nocturn.data.db.AppointmentDao
+import de.letheapp.nocturn.data.db.TaskDao
 import de.letheapp.nocturn.data.repository.AlarmRepository
 import de.letheapp.nocturn.widget.ClockWidgetProvider
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +26,8 @@ class BootReceiver : BroadcastReceiver() {
     @Inject lateinit var alarmScheduler: AlarmScheduler
     @Inject lateinit var appointmentDao: AppointmentDao
     @Inject lateinit var appointmentReminderScheduler: AppointmentReminderScheduler
+    @Inject lateinit var taskDao: TaskDao
+    @Inject lateinit var taskReminderScheduler: TaskReminderScheduler
     @Inject lateinit var shiftWakeupAlarmSyncer: ShiftWakeupAlarmSyncer
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -52,6 +56,11 @@ class BootReceiver : BroadcastReceiver() {
                 appointmentDao.getAllReminders().forEach { reminder ->
                     appointmentDao.getById(reminder.appointmentId)?.let { appointment ->
                         appointmentReminderScheduler.schedule(appointment, reminder)
+                    }
+                }
+                taskDao.getAllTaskReminders().forEach { reminder ->
+                    taskDao.getById(reminder.taskId)?.let { task ->
+                        taskReminderScheduler.schedule(task, reminder)
                     }
                 }
             } finally {

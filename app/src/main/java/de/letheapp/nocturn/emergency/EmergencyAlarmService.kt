@@ -18,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import dagger.hilt.android.AndroidEntryPoint
 import de.letheapp.nocturn.alarm.EXTRA_ALARM_ID
 import de.letheapp.nocturn.data.repository.AlarmRepository
+import de.letheapp.nocturn.data.repository.CalendarRepository
 import de.letheapp.nocturn.iobroker.IoBrokerActionConfig
 import de.letheapp.nocturn.iobroker.IoBrokerActionMode
 import de.letheapp.nocturn.iobroker.IoBrokerRepository
@@ -62,6 +63,7 @@ class EmergencyAlarmService : Service() {
     @Inject lateinit var alarmRepository: AlarmRepository
     @Inject lateinit var ioBrokerRepository: IoBrokerRepository
     @Inject lateinit var automaticShiftRetryScheduler: AutomaticShiftRetryScheduler
+    @Inject lateinit var calendarRepository: CalendarRepository
 
     private val scope = CoroutineScope(SupervisorJob())
     private var escalationJob: Job? = null
@@ -90,6 +92,8 @@ class EmergencyAlarmService : Service() {
             // diesen Dienst via stopSelf() und bricht scope ab). Beide Schritte einzeln
             // abgesichert: vorher hätte eine Exception beim Einplanen das Ausschalten übersprungen.
             scope.launch {
+                runCatching { calendarRepository.completeTasksLinkedToAlarm(solvedAlarmId) }
+                    .onFailure { Log.e(TAG, "Verknüpfte Aufgabe konnte nicht abgehakt werden", it) }
                 runCatching { turnOffAutoTurnOffActions(solvedAlarmId) }
                     .onFailure { Log.e(TAG, "Automatisches Ausschalten fehlgeschlagen", it) }
                 if (!resolvedViaMovement) {

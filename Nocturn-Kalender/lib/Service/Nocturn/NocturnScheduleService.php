@@ -26,8 +26,12 @@ use OCA\NocturnKalender\Db\NocturnRotationDayMapper;
 use OCA\NocturnKalender\Db\NocturnRotationMapper;
 use OCA\NocturnKalender\Db\NocturnShift;
 use OCA\NocturnKalender\Db\NocturnShiftMapper;
+use OCA\NocturnKalender\Db\NocturnSubtask;
+use OCA\NocturnKalender\Db\NocturnSubtaskMapper;
 use OCA\NocturnKalender\Db\NocturnTask;
 use OCA\NocturnKalender\Db\NocturnTaskMapper;
+use OCA\NocturnKalender\Db\NocturnTaskReminder;
+use OCA\NocturnKalender\Db\NocturnTaskReminderMapper;
 use OCA\NocturnKalender\Exception\ClientException;
 use OCA\NocturnKalender\Exception\ServiceException;
 use OCP\AppFramework\Db\DoesNotExistException;
@@ -62,6 +66,8 @@ class NocturnScheduleService {
 		private NocturnJobShareMapper $jobShareMapper,
 		private NocturnLessonMapper $lessonMapper,
 		private NocturnTaskMapper $taskMapper,
+		private NocturnSubtaskMapper $subtaskMapper,
+		private NocturnTaskReminderMapper $taskReminderMapper,
 		private IDBConnection $db,
 		private ISecureRandom $random,
 		private IUserManager $userManager,
@@ -77,7 +83,7 @@ class NocturnScheduleService {
 	}
 
 	/**
-	 * @return array{jobs: NocturnJob[], shifts: NocturnShift[], rotations: NocturnRotation[], rotationDays: NocturnRotationDay[], occurrences: NocturnOccurrence[], lessons: NocturnLesson[], tasks: NocturnTask[], serverTime: int}
+	 * @return array{jobs: NocturnJob[], shifts: NocturnShift[], rotations: NocturnRotation[], rotationDays: NocturnRotationDay[], occurrences: NocturnOccurrence[], lessons: NocturnLesson[], tasks: NocturnTask[], subtasks: NocturnSubtask[], taskReminders: NocturnTaskReminder[], serverTime: int}
 	 * @throws ServiceException
 	 */
 	public function getChangesSince(string $userId, int $since): array {
@@ -90,6 +96,8 @@ class NocturnScheduleService {
 				'occurrences' => $this->occurrenceMapper->findChangedSince($userId, $since),
 				'lessons' => $this->lessonMapper->findChangedSince($userId, $since),
 				'tasks' => $this->taskMapper->findChangedSince($userId, $since),
+				'subtasks' => $this->subtaskMapper->findChangedSince($userId, $since),
+				'taskReminders' => $this->taskReminderMapper->findChangedSince($userId, $since),
 				// Use as the `since` value of the next call.
 				'serverTime' => $this->now(),
 			];
@@ -675,6 +683,10 @@ class NocturnScheduleService {
 		bool $allDay,
 		bool $completed,
 		string $color,
+		int $priority,
+		?int $listId,
+		?int $recurrenceIntervalDays,
+		bool $recurrenceAfterCompletion,
 		?int $clientUpdatedAt,
 	): NocturnTask {
 		try {
@@ -691,6 +703,10 @@ class NocturnScheduleService {
 				$existing->setAllDay($allDay);
 				$existing->setCompleted($completed);
 				$existing->setColor($color);
+				$existing->setPriority($priority);
+				$existing->setListId($listId);
+				$existing->setRecurrenceIntervalDays($recurrenceIntervalDays);
+				$existing->setRecurrenceAfterCompletion($recurrenceAfterCompletion);
 				$existing->setDeletedAt(null);
 				$existing->setUpdatedAt($clientUpdatedAt ?? $this->now());
 				return $this->taskMapper->update($existing);
@@ -706,6 +722,10 @@ class NocturnScheduleService {
 			$task->setAllDay($allDay);
 			$task->setCompleted($completed);
 			$task->setColor($color);
+			$task->setPriority($priority);
+			$task->setListId($listId);
+			$task->setRecurrenceIntervalDays($recurrenceIntervalDays);
+			$task->setRecurrenceAfterCompletion($recurrenceAfterCompletion);
 			$now = $this->now();
 			$task->setCreatedAt($now);
 			$task->setUpdatedAt($clientUpdatedAt ?? $now);
@@ -723,8 +743,114 @@ class NocturnScheduleService {
 	}
 
 	/**
-	 * @template T of NocturnJob|NocturnShift|NocturnRotation|NocturnOccurrence|NocturnLesson|NocturnTask
-	 * @param NocturnJobMapper|NocturnShiftMapper|NocturnRotationMapper|NocturnOccurrenceMapper|NocturnLessonMapper|NocturnTaskMapper $mapper
+	 * A single checklist item of a task.
+	 *
+	 * @throws ServiceException
+	 */
+	public function upsertSubtask(
+		string $userId,
+		?string $uid,
+		string $taskUid,
+		string $title,
+		bool $completed,
+		int $sortOrder,
+		?int $clientUpdatedAt,
+	): NocturnSubtask {
+		try {
+			$existing = $uid !== null ? $this->findSubtaskOrNull($uid, $userId) : null;
+
+			if ($existing !== null) {
+				if ($clientUpdatedAt !== null && $clientUpdatedAt < $existing->getUpdatedAt()) {
+					return $existing;
+				}
+				$existing->setTaskUid($taskUid);
+				$existing->setTitle($title);
+				$existing->setCompleted($completed);
+				$existing->setSortOrder($sortOrder);
+				$existing->setDeletedAt(null);
+				$existing->setUpdatedAt($clientUpdatedAt ?? $this->now());
+				return $this->subtaskMapper->update($existing);
+			}
+
+			$subtask = new NocturnSubtask();
+			$subtask->setUid($uid ?? $this->newUid());
+			$subtask->setUserId($userId);
+			$subtask->setTaskUid($taskUid);
+			$subtask->setTitle($title);
+			$subtask->setCompleted($completed);
+			$subtask->setSortOrder($sortOrder);
+			$now = $this->now();
+			$subtask->setCreatedAt($now);
+			$subtask->setUpdatedAt($clientUpdatedAt ?? $now);
+			return $this->subtaskMapper->insert($subtask);
+		} catch (DbException|MultipleObjectsReturnedException $e) {
+			throw new ServiceException('Could not save subtask', 0, $e);
+		}
+	}
+
+	/**
+	 * @throws ServiceException
+	 */
+	public function deleteSubtask(string $userId, string $uid): void {
+		$this->softDelete($this->subtaskMapper, $this->findSubtaskOrNull($uid, $userId), 'subtask');
+	}
+
+	/**
+	 * A single reminder (notification or e-mail) of a task.
+	 *
+	 * @throws ServiceException
+	 */
+	public function upsertTaskReminder(
+		string $userId,
+		?string $uid,
+		string $taskUid,
+		int $minutesBefore,
+		string $channel,
+		?string $emailAddress,
+		?int $clientUpdatedAt,
+	): NocturnTaskReminder {
+		try {
+			$existing = $uid !== null ? $this->findTaskReminderOrNull($uid, $userId) : null;
+
+			if ($existing !== null) {
+				if ($clientUpdatedAt !== null && $clientUpdatedAt < $existing->getUpdatedAt()) {
+					return $existing;
+				}
+				$existing->setTaskUid($taskUid);
+				$existing->setMinutesBefore($minutesBefore);
+				$existing->setChannel($channel);
+				$existing->setEmailAddress($emailAddress);
+				$existing->setDeletedAt(null);
+				$existing->setUpdatedAt($clientUpdatedAt ?? $this->now());
+				return $this->taskReminderMapper->update($existing);
+			}
+
+			$reminder = new NocturnTaskReminder();
+			$reminder->setUid($uid ?? $this->newUid());
+			$reminder->setUserId($userId);
+			$reminder->setTaskUid($taskUid);
+			$reminder->setMinutesBefore($minutesBefore);
+			$reminder->setChannel($channel);
+			$reminder->setEmailAddress($emailAddress);
+			$now = $this->now();
+			$reminder->setCreatedAt($now);
+			$reminder->setUpdatedAt($clientUpdatedAt ?? $now);
+			return $this->taskReminderMapper->insert($reminder);
+		} catch (DbException|MultipleObjectsReturnedException $e) {
+			throw new ServiceException('Could not save task reminder', 0, $e);
+		}
+	}
+
+	/**
+	 * @throws ServiceException
+	 */
+	public function deleteTaskReminder(string $userId, string $uid): void {
+		$this->softDelete($this->taskReminderMapper, $this->findTaskReminderOrNull($uid, $userId), 'task reminder');
+	}
+
+	/**
+	 * @template T of NocturnJob|NocturnShift|NocturnRotation|NocturnOccurrence|NocturnLesson|NocturnTask|NocturnSubtask|NocturnTaskReminder
+	 * @param NocturnJobMapper|NocturnShiftMapper|NocturnRotationMapper|NocturnOccurrenceMapper|NocturnLessonMapper|NocturnTaskMapper|NocturnSubtaskMapper|NocturnTaskReminderMapper $mapper
 	 * @param T|null $entity
 	 * @throws ServiceException
 	 */
@@ -801,6 +927,26 @@ class NocturnScheduleService {
 			return null;
 		} catch (MultipleObjectsReturnedException $e) {
 			throw new ServiceException('Ambiguous task uid', 0, $e);
+		}
+	}
+
+	private function findSubtaskOrNull(string $uid, string $userId): ?NocturnSubtask {
+		try {
+			return $this->subtaskMapper->findByUidForUser($uid, $userId);
+		} catch (DoesNotExistException) {
+			return null;
+		} catch (MultipleObjectsReturnedException $e) {
+			throw new ServiceException('Ambiguous subtask uid', 0, $e);
+		}
+	}
+
+	private function findTaskReminderOrNull(string $uid, string $userId): ?NocturnTaskReminder {
+		try {
+			return $this->taskReminderMapper->findByUidForUser($uid, $userId);
+		} catch (DoesNotExistException) {
+			return null;
+		} catch (MultipleObjectsReturnedException $e) {
+			throw new ServiceException('Ambiguous task reminder uid', 0, $e);
 		}
 	}
 }

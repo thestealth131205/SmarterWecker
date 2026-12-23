@@ -62,6 +62,10 @@ return [
 		['name' => 'nocturnSchedule#deleteLesson', 'url' => '/v1/nocturn/lessons/{uid}', 'verb' => 'DELETE'],
 		['name' => 'nocturnSchedule#upsertTask', 'url' => '/v1/nocturn/tasks', 'verb' => 'POST'],
 		['name' => 'nocturnSchedule#deleteTask', 'url' => '/v1/nocturn/tasks/{uid}', 'verb' => 'DELETE'],
+		['name' => 'nocturnSchedule#upsertSubtask', 'url' => '/v1/nocturn/subtasks', 'verb' => 'POST'],
+		['name' => 'nocturnSchedule#deleteSubtask', 'url' => '/v1/nocturn/subtasks/{uid}', 'verb' => 'DELETE'],
+		['name' => 'nocturnSchedule#upsertTaskReminder', 'url' => '/v1/nocturn/task-reminders', 'verb' => 'POST'],
+		['name' => 'nocturnSchedule#deleteTaskReminder', 'url' => '/v1/nocturn/task-reminders/{uid}', 'verb' => 'DELETE'],
 		// NocTurn job sharing (share a job's full schedule with another Nextcloud user)
 		['name' => 'nocturnSchedule#shareJob', 'url' => '/v1/nocturn/jobs/{uid}/share', 'verb' => 'POST'],
 		['name' => 'nocturnSchedule#unshareJob', 'url' => '/v1/nocturn/jobs/{uid}/share/{sharedWithUserId}', 'verb' => 'DELETE'],

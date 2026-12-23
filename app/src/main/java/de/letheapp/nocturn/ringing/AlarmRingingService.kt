@@ -21,6 +21,7 @@ import de.letheapp.nocturn.alarm.EXTRA_ALARM_ID
 import de.letheapp.nocturn.alarm.EXTRA_IS_SNOOZE
 import de.letheapp.nocturn.data.db.AlarmEntity
 import de.letheapp.nocturn.data.repository.AlarmRepository
+import de.letheapp.nocturn.data.repository.CalendarRepository
 import de.letheapp.nocturn.emergency.EmergencyAlarmService
 import de.letheapp.nocturn.monitoring.PostAlarmMonitoringService
 import de.letheapp.nocturn.monitoring.SensorMovementMonitorFactory
@@ -65,6 +66,7 @@ class AlarmRingingService : Service() {
     @Inject lateinit var soundRepository: SoundRepository
     @Inject lateinit var alarmScheduler: AlarmScheduler
     @Inject lateinit var sensorMovementMonitorFactory: SensorMovementMonitorFactory
+    @Inject lateinit var calendarRepository: CalendarRepository
 
     private val scope = CoroutineScope(SupervisorJob())
     private var escalationJob: Job? = null
@@ -234,6 +236,7 @@ class AlarmRingingService : Service() {
         scope.launch(Dispatchers.Main) {
             val alreadyMoving = pauseAndCheckMovement()
             if (alreadyMoving) {
+                calendarRepository.completeTasksLinkedToAlarm(currentAlarmId)
                 stopSoundAndEscalation()
                 stopForegroundCompat()
                 stopSelf()

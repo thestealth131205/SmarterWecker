@@ -8,14 +8,18 @@ import NocturnJob from '@/models/nocturnJob.js'
 import NocturnLesson from '@/models/nocturnLesson.js'
 import NocturnRotation from '@/models/nocturnRotation.js'
 import NocturnShift from '@/models/nocturnShift.js'
+import NocturnSubtask from '@/models/nocturnSubtask.js'
 import NocturnTask from '@/models/nocturnTask.js'
+import NocturnTaskReminder from '@/models/nocturnTaskReminder.js'
 import {
 	applyRotation as applyRotationApi,
 	deleteJob as deleteJobApi,
 	deleteLesson as deleteLessonApi,
 	deleteRotation as deleteRotationApi,
 	deleteShift as deleteShiftApi,
+	deleteSubtask as deleteSubtaskApi,
 	deleteTask as deleteTaskApi,
+	deleteTaskReminder as deleteTaskReminderApi,
 	fetchChanges,
 	fetchJobShares,
 	fetchSharedWithMe,
@@ -23,7 +27,9 @@ import {
 	saveLesson as saveLessonApi,
 	saveRotation as saveRotationApi,
 	saveShift as saveShiftApi,
+	saveSubtask as saveSubtaskApi,
 	saveTask as saveTaskApi,
+	saveTaskReminder as saveTaskReminderApi,
 	shareJob as shareJobApi,
 	unshareJob as unshareJobApi,
 } from '@/services/nocturnScheduleService.js'
@@ -68,6 +74,10 @@ export default defineStore('nocturnSchedule', {
 			lessons: {},
 			// taskUid -> NocturnTask
 			tasks: {},
+			// subtaskUid -> NocturnSubtask
+			subtasks: {},
+			// reminderUid -> NocturnTaskReminder
+			taskReminders: {},
 			loaded: false,
 			lastServerTime: 0,
 			// Jobs other Nextcloud users shared with the current user:
@@ -99,6 +109,25 @@ export default defineStore('nocturnSchedule', {
 		allTasks: (state) => {
 			return Object.values(state.tasks)
 				.sort((a, b) => (a.completed === b.completed ? a.dueEpochDay - b.dueEpochDay : a.completed ? 1 : -1))
+		},
+		subtasksForTask: (state) => (taskUid) => {
+			return Object.values(state.subtasks)
+				.filter((subtask) => subtask.taskUid === taskUid)
+				.sort((a, b) => a.sortOrder - b.sortOrder)
+		},
+		/**
+		 * @return {(taskUid: string) => {done: number, total: number}}
+		 */
+		subtaskProgressForTask(state) {
+			return (taskUid) => {
+				const items = Object.values(state.subtasks).filter((subtask) => subtask.taskUid === taskUid)
+				return { done: items.filter((subtask) => subtask.completed).length, total: items.length }
+			}
+		},
+		remindersForTask: (state) => (taskUid) => {
+			return Object.values(state.taskReminders)
+				.filter((reminder) => reminder.taskUid === taskUid)
+				.sort((a, b) => a.minutesBefore - b.minutesBefore)
 		},
 		isJobVisible: (state) => (key) => !state.hiddenJobKeys.includes(key),
 		/**
@@ -216,6 +245,22 @@ export default defineStore('nocturnSchedule', {
 				}
 			}
 
+			for (const subtask of changes.subtasks ?? []) {
+				if (subtask.deletedAt) {
+					delete this.subtasks[subtask.uid]
+				} else {
+					this.subtasks[subtask.uid] = new NocturnSubtask(subtask)
+				}
+			}
+
+			for (const reminder of changes.taskReminders ?? []) {
+				if (reminder.deletedAt) {
+					delete this.taskReminders[reminder.uid]
+				} else {
+					this.taskReminders[reminder.uid] = new NocturnTaskReminder(reminder)
+				}
+			}
+
 			this.lastServerTime = changes.serverTime ?? this.lastServerTime
 		},
 		async saveJob(job) {
@@ -304,6 +349,44 @@ export default defineStore('nocturnSchedule', {
 			const updated = task.clone()
 			updated.completed = !task.completed
 			await this.saveTask(updated)
+		},
+		async saveSubtask(subtask) {
+			try {
+				const saved = await saveSubtaskApi(subtask)
+				this.subtasks[saved.uid] = new NocturnSubtask(saved)
+				return this.subtasks[saved.uid]
+			} catch (error) {
+				logger.error('Failed to save NocTurn subtask', { error, subtask })
+				throw error
+			}
+		},
+		async deleteSubtask(uid) {
+			try {
+				await deleteSubtaskApi(uid)
+				delete this.subtasks[uid]
+			} catch (error) {
+				logger.error('Failed to delete NocTurn subtask', { error, uid })
+				throw error
+			}
+		},
+		async saveTaskReminder(reminder) {
+			try {
+				const saved = await saveTaskReminderApi(reminder)
+				this.taskReminders[saved.uid] = new NocturnTaskReminder(saved)
+				return this.taskReminders[saved.uid]
+			} catch (error) {
+				logger.error('Failed to save NocTurn task reminder', { error, reminder })
+				throw error
+			}
+		},
+		async deleteTaskReminder(uid) {
+			try {
+				await deleteTaskReminderApi(uid)
+				delete this.taskReminders[uid]
+			} catch (error) {
+				logger.error('Failed to delete NocTurn task reminder', { error, uid })
+				throw error
+			}
 		},
 		async saveRotation(rotation) {
 			try {

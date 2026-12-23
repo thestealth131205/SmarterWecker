@@ -563,7 +563,9 @@ enum class NocturnSyncLocalType {
     CALENDAR_ENTRY,
     MANUAL_ENTRY,
     LESSON,
-    TASK
+    TASK,
+    SUBTASK,
+    TASK_REMINDER
 }
 
 /**
@@ -608,7 +610,97 @@ data class TaskEntity(
     val dueEpochMillis: Long? = null,
     val allDay: Boolean = true,
     val completed: Boolean = false,
-    val colorArgb: Int
+    val colorArgb: Int,
+    /** 0 = keine Priorität, 1 = niedrig, 2 = mittel, 3 = hoch. */
+    val priority: Int = 0,
+    /** Optionale Zuordnung zu einer [TaskListEntity]; null = unsortiert/Standardliste. */
+    val listId: Long? = null,
+    /**
+     * Bewusst ein einfaches Intervall-Feld statt eines vollen RRULE-Parsers (passend zum
+     * FOSS-Minimalismus-Stil, wie schon beim ICS-Import ohne RRULE-Expansion). Null = keine
+     * Wiederholung.
+     */
+    val recurrenceIntervalDays: Int? = null,
+    /**
+     * true = die nächste Fälligkeit wird erst beim Abhaken ab dem Erledigungs-Tag neu berechnet
+     * (z. B. "alle 3 Tage gießen"); false = die Fälligkeit rückt unabhängig vom Erledigungs-
+     * Zeitpunkt immer um [recurrenceIntervalDays] ab der zuletzt geplanten Fälligkeit weiter
+     * (z. B. eine feste wöchentliche Rechnung).
+     */
+    val recurrenceAfterCompletion: Boolean = false,
+    /**
+     * Optionale Verknüpfung mit einem [AlarmEntity] (siehe PLAN_KALENDER_AUSBAU.md Teil B Phase C):
+     * Wird dieser Wecker regulär beendet (Stop mit bestätigter Bewegung, gelöstes Notfall-Puzzle
+     * oder erkannte Bewegung danach), hakt [de.letheapp.nocturn.data.repository.CalendarRepository.completeTasksLinkedToAlarm]
+     * diese Aufgabe automatisch ab — z. B. für eine Medikamenten-Erinnerung, die erst als erledigt
+     * gilt, wenn man tatsächlich aufgestanden ist. Null = keine Verknüpfung. Wird der Wecker
+     * gelöscht, wird die Verknüpfung entfernt (nicht die Aufgabe selbst).
+     */
+    val linkedAlarmId: Long? = null
+)
+
+/**
+ * Eine selbst angelegte Aufgaben-Liste (z. B. "Einkauf", "Arbeit") zur Gruppierung von [TaskEntity]
+ * im eigenständigen Aufgaben-Tab — analog zum Job/Schicht-Farbmuster, aber bewusst ohne weitere
+ * Verschachtelung (keine Unterlisten), passend zum FOSS-Minimalismus-Stil des Projekts.
+ */
+@Entity(tableName = "task_lists")
+data class TaskListEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val colorArgb: Int,
+    val sortOrder: Int = 0
+)
+
+/**
+ * Eine Unteraufgabe/Checkliste-Zeile innerhalb einer [TaskEntity] (siehe PLAN_KALENDER_AUSBAU.md
+ * Teil B) — eigene Tabelle statt eines Freitext-Felds, damit jede Zeile einzeln abgehakt werden
+ * kann (Fortschritts-Anzeige "2/5" im Aufgaben-Tab).
+ */
+@Entity(
+    tableName = "subtasks",
+    foreignKeys = [
+        ForeignKey(
+            entity = TaskEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["taskId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("taskId")]
+)
+data class SubtaskEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val taskId: Long,
+    val title: String,
+    val completed: Boolean = false,
+    val sortOrder: Int = 0
+)
+
+/**
+ * Eine zusätzliche Erinnerung für eine [TaskEntity] — 1:1 das Muster von
+ * [AppointmentReminderEntity], nur relativ zu [TaskEntity.dueEpochMillis] statt
+ * [AppointmentEntity.startEpochMillis]. Nur sinnvoll, solange die Aufgabe eine konkrete
+ * Frist-Uhrzeit hat (nicht ganztägig) — siehe [de.letheapp.nocturn.calendar.TaskReminderScheduler].
+ */
+@Entity(
+    tableName = "task_reminders",
+    foreignKeys = [
+        ForeignKey(
+            entity = TaskEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["taskId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("taskId")]
+)
+data class TaskReminderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val taskId: Long,
+    val minutesBefore: Int,
+    val channel: String = ReminderChannel.NOTIFICATION.name,
+    val emailAddress: String? = null
 )
 
 /**

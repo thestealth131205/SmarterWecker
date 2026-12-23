@@ -676,6 +676,19 @@ ob der Nutzer tatsächlich aufgestanden ist — reines Wegdrücken des Alarms re
   Vue-Seitenleiste für einen beliebigen eigenen Zeitraum anwenden. Der Wochenstundenplan erscheint
   bisher nur verwaltbar in der Seitenleiste, nicht als eigene wiederkehrende Einträge im
   FullCalendar-Raster der Nextcloud-App selbst (offener Folgeschritt, analog zum Job-Sharing).
+  **Erweiterter Aufgaben-Sync (Phase D von PLAN_KALENDER_AUSBAU.md, Migration
+  `Version6070Date20261223000000`)**: `calendar_noct_tasks` bekam die Spalten `priority`,
+  `list_id`, `recurrence_interval_days`, `recurrence_after_completion`, zusätzlich zwei neue
+  Tabellen `calendar_noct_subtasks`/`calendar_noct_task_reminders` (eigene
+  `NocturnSyncLocalType`-Werte `SUBTASK`/`TASK_REMINDER`, FK auf die Task-`uid` statt der
+  numerischen ID, aufgelöst über `NocturnSyncMappingEntity` wie bei Schichten/Vorkommen). `list_id`
+  bleibt bewusst nur ein opak round-getrippter Zahlenwert — `TaskListEntity` hat (noch) keine eigene
+  `uid`, ein auf Gerät A angelegter Listen-Eintrag kann sich auf Gerät B also einer anderen oder gar
+  keiner Liste zuordnen; `linkedAlarmId` wird wie `ShiftEntity.latestWakeupHour` bewusst **nicht**
+  synchronisiert, da Wecker rein lokale Daten ohne Server-Gegenstück sind. `TaskModal.vue` zeigt
+  dafür Prioritäts-Auswahl, Wiederholungs-Intervall und eine Unteraufgaben-Checkliste,
+  `NocturnScheduleList.vue` einen Prioritäts-Punkt sowie den Unteraufgaben-Fortschritt ("2/5") pro
+  Aufgabenzeile.
 - **Job-Sharing in der geforkten Nextcloud-Calendar-App** (`calendar_noct_job_shares`,
   `NocturnJobShareMapper`/`NocturnJobShare`, Migration `Version6070Date20261016000000`): ein
   Job-Besitzer kann über ein "Teilen"-Icon in der Vue-Seitenleiste (`ShareJobModal.vue`, Nutzer-

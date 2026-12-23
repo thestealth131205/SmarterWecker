@@ -29,6 +29,14 @@ export default class NocturnTask {
 		this.completed = data.completed ?? false
 		/** @member {string} */
 		this.color = data.color ?? '#4CAF50'
+		/** @member {number} 0 = none, 1 = low, 2 = medium, 3 = high */
+		this.priority = data.priority ?? 0
+		/** @member {?number} Opaque, round-tripped only - see Version6070Date20261223000000 */
+		this.listId = data.listId ?? null
+		/** @member {?number} */
+		this.recurrenceIntervalDays = data.recurrenceIntervalDays ?? null
+		/** @member {boolean} */
+		this.recurrenceAfterCompletion = data.recurrenceAfterCompletion ?? false
 		/** @member {?number} */
 		this.createdAt = data.createdAt ?? null
 		/** @member {?number} */

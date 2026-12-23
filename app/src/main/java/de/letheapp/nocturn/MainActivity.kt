@@ -24,6 +24,7 @@ import de.letheapp.nocturn.calendar.JobDetailScreen
 import de.letheapp.nocturn.calendar.JobListScreen
 import de.letheapp.nocturn.calendar.RotationEditorScreen
 import de.letheapp.nocturn.calendar.ShiftSetupScreen
+import de.letheapp.nocturn.calendar.TasksScreen
 import de.letheapp.nocturn.export.CalendarExportScreen
 import de.letheapp.nocturn.holidays.HolidaySettingsScreen
 import de.letheapp.nocturn.iobroker.IoBrokerSettingsScreen
@@ -80,6 +81,7 @@ private const val ROUTE_MAIN_LOCATION_SETTINGS = "mainLocationSettings"
 private const val ROUTE_WEAR_SETTINGS = "wearSettings"
 private const val ROUTE_TIMER = "timer"
 private const val ROUTE_STOPWATCH = "stopwatch"
+private const val ROUTE_AUFGABEN = "aufgaben"
 private const val KEY_SELECTED_SOUND_URI = "selected_sound_uri"
 
 /** Von Widgets (siehe `widget`-Package) genutzt, um nach dem Start direkt die Monatsansicht zu öffnen. */
@@ -91,6 +93,9 @@ const val EXTRA_OPEN_WEATHER = "de.letheapp.nocturn.EXTRA_OPEN_WEATHER"
 /** Von [de.letheapp.nocturn.timer.TimerActivity] genutzt, um nach dem Start direkt den Timer-Screen zu öffnen. */
 const val EXTRA_OPEN_TIMER = "de.letheapp.nocturn.EXTRA_OPEN_TIMER"
 
+/** Von [de.letheapp.nocturn.calendar.TaskReminderReceiver] genutzt, um direkt den Aufgaben-Tab zu öffnen. */
+const val EXTRA_OPEN_TASKS = "de.letheapp.nocturn.EXTRA_OPEN_TASKS"
+
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
@@ -101,6 +106,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val openCalendar = intent?.getBooleanExtra(EXTRA_OPEN_CALENDAR, false) == true
         val openWeather = intent?.getBooleanExtra(EXTRA_OPEN_WEATHER, false) == true
+        val openTasks = intent?.getBooleanExtra(EXTRA_OPEN_TASKS, false) == true
         val openTimer = intent?.getBooleanExtra(EXTRA_OPEN_TIMER, false) == true
         val timerDurationMillis = intent?.getLongExtra(EXTRA_TIMER_DURATION_MILLIS, 0L) ?: 0L
         val timerLabel = intent?.getStringExtra(EXTRA_TIMER_LABEL).orEmpty()
@@ -113,6 +119,7 @@ class MainActivity : ComponentActivity() {
             !appPreferences.isOnboardingCompleted() -> "permissions/true"
             openCalendar || launchedAlias == "$packageName.CalendarLauncherAlias" -> ROUTE_CALENDAR_MONTH
             openWeather || launchedAlias == "$packageName.WeatherLauncherAlias" -> ROUTE_WEATHER
+            openTasks -> ROUTE_AUFGABEN
             openTimer -> ROUTE_TIMER
             else -> ROUTE_ALARM_LIST
         }
@@ -156,6 +163,7 @@ private fun NocturnNavHost(
             NocturnTab.WECKER -> ROUTE_ALARM_LIST
             NocturnTab.WETTER -> ROUTE_WEATHER
             NocturnTab.KALENDER -> ROUTE_CALENDAR_MONTH
+            NocturnTab.AUFGABEN -> ROUTE_AUFGABEN
         }
         navController.navigateToTab(route)
     }
@@ -190,6 +198,14 @@ private fun NocturnNavHost(
             WeatherScreen(
                 onSelectTab = onSelectTab,
                 onOpenLocations = { navController.navigate(ROUTE_LOCATION_LIST) }
+            )
+        }
+
+        composable(ROUTE_AUFGABEN) {
+            TasksScreen(
+                onSelectTab = onSelectTab,
+                onAddTask = { navController.navigate("calendarAddTask/${LocalDate.now().toEpochDay()}/0") },
+                onEditTask = { taskId -> navController.navigate("calendarAddTask/${LocalDate.now().toEpochDay()}/$taskId") }
             )
         }
 

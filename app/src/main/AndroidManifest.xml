@@ -215,6 +215,10 @@
             android:name=".calendar.AppointmentReminderReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".calendar.TaskReminderReceiver"
+            android:exported="false" />
+
         <!--
             Vorprüfung vor dem automatischen Schicht-Wecker sowie Wieder-Klingeln nach ohne
             Bewegung gelöstem Notfall-Puzzle (siehe AlarmScheduler/AutomaticShiftRetryScheduler).

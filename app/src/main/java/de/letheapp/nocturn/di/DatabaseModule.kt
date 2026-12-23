@@ -26,6 +26,7 @@ import de.letheapp.nocturn.data.db.RotationDao
 import de.letheapp.nocturn.data.db.ShiftDao
 import de.letheapp.nocturn.data.db.SyncedEventDao
 import de.letheapp.nocturn.data.db.TaskDao
+import de.letheapp.nocturn.data.db.TaskListDao
 import de.letheapp.nocturn.data.db.WearVisibleSourceDao
 import javax.inject.Singleton
 
@@ -290,13 +291,83 @@ object DatabaseModule {
         }
     }
 
+    /**
+     * Ergänzt den eigenständigen Aufgaben-Tab: Priorität + optionale Listen-Zuordnung pro Aufgabe
+     * sowie die neue Tabelle [TaskListEntity] für selbst angelegte Aufgaben-Listen.
+     */
+    private val MIGRATION_22_23 = object : Migration(22, 23) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN listId INTEGER")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS task_lists (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    name TEXT NOT NULL,
+                    colorArgb INTEGER NOT NULL,
+                    sortOrder INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
+    /**
+     * Ergänzt Teil B des Aufgaben-Ausbaus (siehe PLAN_KALENDER_AUSBAU.md): Wiederholung pro
+     * Aufgabe, Unteraufgaben sowie Mehrfach-Erinnerungen — 1:1 dieselbe Tabellenform wie
+     * `appointment_reminders`, nur mit `taskId` statt `appointmentId`.
+     */
+    private val MIGRATION_23_24 = object : Migration(23, 24) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN recurrenceIntervalDays INTEGER")
+            db.execSQL("ALTER TABLE tasks ADD COLUMN recurrenceAfterCompletion INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS subtasks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    taskId INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    completed INTEGER NOT NULL DEFAULT 0,
+                    sortOrder INTEGER NOT NULL DEFAULT 0,
+                    FOREIGN KEY(taskId) REFERENCES tasks(id) ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_subtasks_taskId ON subtasks(taskId)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS task_reminders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    taskId INTEGER NOT NULL,
+                    minutesBefore INTEGER NOT NULL,
+                    channel TEXT NOT NULL DEFAULT 'NOTIFICATION',
+                    emailAddress TEXT,
+                    FOREIGN KEY(taskId) REFERENCES tasks(id) ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_task_reminders_taskId ON task_reminders(taskId)")
+        }
+    }
+
+    /**
+     * Phase C des Aufgaben-Ausbaus (siehe PLAN_KALENDER_AUSBAU.md): Wecker-Verknüpfung pro
+     * Aufgabe (siehe [de.letheapp.nocturn.data.db.TaskEntity.linkedAlarmId]).
+     */
+    private val MIGRATION_24_25 = object : Migration(24, 25) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN linkedAlarmId INTEGER")
+        }
+    }
+
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): NocturnDatabase =
         Room.databaseBuilder(context, NocturnDatabase::class.java, "nocturn.db")
             .addMigrations(
                 MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
-                MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22
+                MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22,
+                MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25
             )
             // Es gibt jetzt reale Nutzdaten auf installierten Geräten (Alarme, Jobs, Schichten,
             // Rotationen, Kalendereinträge, ...) — ein destruktiver Neuaufbau bei jedem
@@ -350,6 +421,9 @@ object DatabaseModule {
 
     @Provides
     fun provideTaskDao(db: NocturnDatabase): TaskDao = db.taskDao()
+
+    @Provides
+    fun provideTaskListDao(db: NocturnDatabase): TaskListDao = db.taskListDao()
 
     @Provides
     fun provideWearVisibleSourceDao(db: NocturnDatabase): WearVisibleSourceDao = db.wearVisibleSourceDao()

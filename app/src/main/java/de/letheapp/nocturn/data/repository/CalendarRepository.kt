@@ -20,10 +20,16 @@ import de.letheapp.nocturn.data.db.RotationDayEntity
 import de.letheapp.nocturn.data.db.RotationEntity
 import de.letheapp.nocturn.data.db.ShiftDao
 import de.letheapp.nocturn.data.db.ShiftEntity
+import de.letheapp.nocturn.data.db.SubtaskCountRow
+import de.letheapp.nocturn.data.db.SubtaskEntity
 import de.letheapp.nocturn.data.db.TaskDao
 import de.letheapp.nocturn.data.db.TaskEntity
+import de.letheapp.nocturn.data.db.TaskListDao
+import de.letheapp.nocturn.data.db.TaskListEntity
+import de.letheapp.nocturn.data.db.TaskReminderEntity
 import de.letheapp.nocturn.calendar.AppointmentReminderScheduler
 import de.letheapp.nocturn.calendar.BIRTHDAY_COLOR_ARGB
+import de.letheapp.nocturn.calendar.TaskReminderScheduler
 import de.letheapp.nocturn.contacts.ContactBirthdayRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -49,6 +55,8 @@ class CalendarRepository @Inject constructor(
     private val manualShiftEntryDao: ManualShiftEntryDao,
     private val appointmentReminderScheduler: AppointmentReminderScheduler,
     private val taskDao: TaskDao,
+    private val taskListDao: TaskListDao,
+    private val taskReminderScheduler: TaskReminderScheduler,
     private val contactBirthdayRepository: ContactBirthdayRepository
 ) {
     companion object {
@@ -609,12 +617,20 @@ class CalendarRepository @Inject constructor(
     fun observeTasks(fromEpochDay: Long, toEpochDay: Long): Flow<List<TaskEntity>> =
         taskDao.observeRange(fromEpochDay, toEpochDay)
 
+    /** Für den eigenständigen Aufgaben-Tab: alle Aufgaben, unabhängig vom Fälligkeitstag. */
+    fun observeAllTasks(): Flow<List<TaskEntity>> = taskDao.observeAll()
+
     suspend fun addTask(
         title: String,
         notes: String,
         dueEpochDay: Long,
         dueEpochMillis: Long?,
-        allDay: Boolean
+        allDay: Boolean,
+        priority: Int = 0,
+        listId: Long? = null,
+        recurrenceIntervalDays: Int? = null,
+        recurrenceAfterCompletion: Boolean = false,
+        linkedAlarmId: Long? = null
     ): Long = taskDao.insert(
         TaskEntity(
             title = title,
@@ -622,16 +638,56 @@ class CalendarRepository @Inject constructor(
             dueEpochDay = dueEpochDay,
             dueEpochMillis = dueEpochMillis,
             allDay = allDay,
-            colorArgb = DEFAULT_TASK_COLOR_ARGB
+            colorArgb = DEFAULT_TASK_COLOR_ARGB,
+            priority = priority,
+            listId = listId,
+            recurrenceIntervalDays = recurrenceIntervalDays,
+            recurrenceAfterCompletion = recurrenceAfterCompletion,
+            linkedAlarmId = linkedAlarmId
         )
     )
 
+    /**
+     * Hakt eine Aufgabe ab — bei einer wiederkehrenden Aufgabe ([TaskEntity.recurrenceIntervalDays]
+     * gesetzt) wird sie bewusst NICHT dauerhaft als erledigt markiert, sondern direkt auf die
+     * nächste Fälligkeit weitergestellt (bleibt `completed = false`). Das vermeidet eine wachsende
+     * Historie abgehakter Zeilen für wiederkehrende Aufgaben wie "Mülleimer rausstellen", passend
+     * zum FOSS-Minimalismus-Stil dieses Projekts (siehe PLAN_KALENDER_AUSBAU.md Teil B).
+     */
     suspend fun setTaskCompleted(taskId: Long, completed: Boolean) {
         val task = taskDao.getById(taskId) ?: return
+        val intervalDays = task.recurrenceIntervalDays
+        if (completed && intervalDays != null && intervalDays > 0) {
+            val nextDueEpochDay = if (task.recurrenceAfterCompletion) {
+                LocalDate.now().toEpochDay() + intervalDays
+            } else {
+                task.dueEpochDay + intervalDays
+            }
+            val deltaDays = nextDueEpochDay - task.dueEpochDay
+            val nextDueMillis = task.dueEpochMillis?.plus(deltaDays * 86_400_000L)
+            val updated = task.copy(dueEpochDay = nextDueEpochDay, dueEpochMillis = nextDueMillis, completed = false)
+            taskDao.update(updated)
+            rescheduleTaskReminders(updated)
+            return
+        }
         taskDao.update(task.copy(completed = completed))
     }
 
     suspend fun getTask(id: Long): TaskEntity? = taskDao.getById(id)
+
+    /**
+     * Hakt alle an [alarmId] verknüpften Aufgaben ab (siehe [TaskEntity.linkedAlarmId]) — wird
+     * aufgerufen, sobald ein Wecker regulär beendet wird: direktes Stoppen mit bestätigter
+     * Bewegung, ein gelöstes Notfall-Puzzle, oder während des Notfall-Alarms erkannte Bewegung.
+     * Bereits abgehakte Aufgaben werden übersprungen, damit [setTaskCompleted] bei wiederkehrenden
+     * Aufgaben nicht fälschlich ein zweites Mal die Fälligkeit weiterstellt.
+     */
+    suspend fun completeTasksLinkedToAlarm(alarmId: Long) {
+        taskDao.getByLinkedAlarmId(alarmId).filterNot { it.completed }.forEach { setTaskCompleted(it.id, true) }
+    }
+
+    /** Entfernt die Wecker-Verknüpfung (nicht die Aufgabe selbst), wenn dieser Wecker gelöscht wird. */
+    suspend fun unlinkTasksFromAlarm(alarmId: Long) = taskDao.clearLinkedAlarmId(alarmId)
 
     suspend fun updateTaskFull(
         id: Long,
@@ -639,21 +695,91 @@ class CalendarRepository @Inject constructor(
         notes: String,
         dueEpochDay: Long,
         dueEpochMillis: Long?,
-        allDay: Boolean
+        allDay: Boolean,
+        priority: Int = 0,
+        listId: Long? = null,
+        recurrenceIntervalDays: Int? = null,
+        recurrenceAfterCompletion: Boolean = false,
+        linkedAlarmId: Long? = null
     ) {
         val existing = taskDao.getById(id) ?: return
-        taskDao.update(
-            existing.copy(
-                title = title,
-                notes = notes,
-                dueEpochDay = dueEpochDay,
-                dueEpochMillis = if (allDay) null else dueEpochMillis,
-                allDay = allDay
-            )
+        val updated = existing.copy(
+            title = title,
+            notes = notes,
+            dueEpochDay = dueEpochDay,
+            dueEpochMillis = if (allDay) null else dueEpochMillis,
+            allDay = allDay,
+            priority = priority,
+            listId = listId,
+            recurrenceIntervalDays = recurrenceIntervalDays,
+            recurrenceAfterCompletion = recurrenceAfterCompletion,
+            linkedAlarmId = linkedAlarmId
         )
+        taskDao.update(updated)
+        rescheduleTaskReminders(updated)
     }
 
-    suspend fun deleteTask(task: TaskEntity) = taskDao.delete(task)
+    suspend fun deleteTask(task: TaskEntity) {
+        taskDao.getTaskRemindersOnce(task.id).forEach { taskReminderScheduler.cancel(it.id) }
+        taskDao.delete(task)
+    }
+
+    // Unteraufgaben (Subtasks)
+
+    fun observeSubtasks(taskId: Long): Flow<List<SubtaskEntity>> = taskDao.observeSubtasks(taskId)
+
+    /** Fortschritts-Badge ("2/5") in der Aufgaben-Tab-Übersicht. */
+    fun observeSubtaskCounts(): Flow<List<SubtaskCountRow>> = taskDao.observeSubtaskCounts()
+
+    suspend fun getSubtasksOnce(taskId: Long): List<SubtaskEntity> = taskDao.getSubtasksOnce(taskId)
+
+    suspend fun addSubtask(taskId: Long, title: String, sortOrder: Int = 0): Long =
+        taskDao.insertSubtask(SubtaskEntity(taskId = taskId, title = title, sortOrder = sortOrder))
+
+    suspend fun setSubtaskCompleted(subtask: SubtaskEntity, completed: Boolean) {
+        taskDao.updateSubtask(subtask.copy(completed = completed))
+    }
+
+    suspend fun deleteSubtask(subtask: SubtaskEntity) = taskDao.deleteSubtask(subtask)
+
+    // Mehrfach-Erinnerungen für Aufgaben — 1:1 das Muster der Termin-Erinnerungen
+
+    suspend fun getTaskRemindersOnce(taskId: Long): List<TaskReminderEntity> = taskDao.getTaskRemindersOnce(taskId)
+
+    /**
+     * Legt eine zusätzliche Erinnerung für eine Aufgabe an. Nur sinnvoll, solange die Aufgabe eine
+     * konkrete Frist-Uhrzeit hat (nicht ganztägig) — ohne [TaskEntity.dueEpochMillis] plant
+     * [TaskReminderScheduler] einfach nichts.
+     */
+    suspend fun addTaskReminder(taskId: Long, minutesBefore: Int, channel: ReminderChannel, emailAddress: String? = null): Long {
+        val reminder = TaskReminderEntity(
+            taskId = taskId,
+            minutesBefore = minutesBefore,
+            channel = channel.name,
+            emailAddress = emailAddress
+        )
+        val id = taskDao.insertTaskReminder(reminder)
+        taskDao.getById(taskId)?.let { taskReminderScheduler.schedule(it, reminder.copy(id = id)) }
+        return id
+    }
+
+    suspend fun removeTaskReminder(reminder: TaskReminderEntity) {
+        taskReminderScheduler.cancel(reminder.id)
+        taskDao.deleteTaskReminder(reminder)
+    }
+
+    private suspend fun rescheduleTaskReminders(task: TaskEntity) {
+        taskDao.getTaskRemindersOnce(task.id).forEach { reminder -> taskReminderScheduler.schedule(task, reminder) }
+    }
+
+    // Aufgaben-Listen (siehe TasksScreen — eigenständiger Aufgaben-Tab)
+
+    fun observeTaskLists(): Flow<List<TaskListEntity>> = taskListDao.observeAll()
+
+    suspend fun addTaskList(name: String, colorArgb: Int): Long =
+        taskListDao.insert(TaskListEntity(name = name, colorArgb = colorArgb))
+
+    suspend fun deleteTaskList(list: TaskListEntity) = taskListDao.delete(list)
 
     // Manuell eingetragene Einzel-Schichten (siehe CalendarMonthScreen-FAB, Option "Schicht")
 

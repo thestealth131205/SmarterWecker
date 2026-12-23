@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import de.letheapp.nocturn.data.db.AppointmentEntity
+import de.letheapp.nocturn.data.db.TaskEntity
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -53,6 +54,49 @@ object EmailReminderSender {
                 putExtra(Intent.EXTRA_TEXT, body)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+        }
+    }
+
+    /** Dasselbe wie [buildComposeIntent], nur für eine [TaskEntity] statt eines Termins. */
+    fun buildTaskComposeIntent(context: Context, task: TaskEntity, recipientEmail: String): Intent {
+        val subject = "Erinnerung: ${task.title}"
+        val body = buildTaskBody(task)
+
+        return if (isVectoMailInstalled(context)) {
+            Intent(Intent.ACTION_SEND).apply {
+                setPackage(VECTOMAIL_PACKAGE)
+                type = "text/plain"
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(recipientEmail))
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, body)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).apply {
+                putExtra(Intent.EXTRA_EMAIL, arrayOf(recipientEmail))
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, body)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+    }
+
+    private fun buildTaskBody(task: TaskEntity): String {
+        val dueText = task.dueEpochMillis?.let {
+            Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("EEEE, dd.MM.yyyy HH:mm"))
+        } ?: Instant.ofEpochMilli(task.dueEpochDay * 86_400_000L).atZone(ZoneId.of("UTC"))
+            .format(DateTimeFormatter.ofPattern("EEEE, dd.MM.yyyy"))
+        return buildString {
+            appendLine("Aufgabe: ${task.title}")
+            appendLine("Fällig: $dueText")
+            if (task.notes.isNotBlank()) {
+                appendLine()
+                appendLine(task.notes)
+            }
+            appendLine()
+            appendLine("---")
+            appendLine("Gesendet über NocTurn")
+            appendLine("E-Mails verwalten mit VectoMail: $VECTOMAIL_INFO_URL")
         }
     }
 

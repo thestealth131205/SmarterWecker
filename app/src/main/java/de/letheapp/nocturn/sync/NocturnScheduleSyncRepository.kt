@@ -18,8 +18,10 @@ import de.letheapp.nocturn.data.db.RotationDayEntity
 import de.letheapp.nocturn.data.db.RotationEntity
 import de.letheapp.nocturn.data.db.ShiftDao
 import de.letheapp.nocturn.data.db.ShiftEntity
+import de.letheapp.nocturn.data.db.SubtaskEntity
 import de.letheapp.nocturn.data.db.TaskDao
 import de.letheapp.nocturn.data.db.TaskEntity
+import de.letheapp.nocturn.data.db.TaskReminderEntity
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -53,6 +55,12 @@ import javax.inject.Singleton
  *   kann die volle Rotation aber jederzeit selbst über die Vue-Seitenleiste
  *   ("Rotation anwenden") für einen beliebigen Zeitraum anwenden, sobald Job/Schichten/Rotation
  *   einmal synchronisiert sind.
+ * - [TaskEntity.listId] wird nur opak mitgesynct (roher Zahlenwert ohne eigene Server-Tabelle für
+ *   [de.letheapp.nocturn.data.db.TaskListEntity], die selbst keine `uid` besitzt) — ein auf Gerät A
+ *   angelegter Listen-Eintrag kann auf Gerät B einer anderen oder gar keiner Liste entsprechen.
+ * - [TaskEntity.linkedAlarmId] wird bewusst **nicht** synchronisiert — Wecker sind rein lokale,
+ *   geräteseitige Daten ohne Server-Gegenstück (gleiche Einschränkung wie
+ *   [ShiftEntity.latestWakeupHour] oben).
  */
 @Singleton
 class NocturnScheduleSyncRepository @Inject constructor(
@@ -74,6 +82,8 @@ class NocturnScheduleSyncRepository @Inject constructor(
         pushOccurrences(account, password)
         pushLessons(account, password)
         pushTasks(account, password)
+        pushSubtasks(account, password)
+        pushTaskReminders(account, password)
         pull(account, password)
     }
 
@@ -301,20 +311,90 @@ class NocturnScheduleSyncRepository @Inject constructor(
             }
         }
         for (task in tasks) {
-            val hash = taskHash(task.title, task.notes, task.dueEpochDay, task.dueEpochMillis, task.allDay, task.completed, task.colorArgb)
+            val hash = taskHash(
+                task.title, task.notes, task.dueEpochDay, task.dueEpochMillis, task.allDay, task.completed, task.colorArgb,
+                task.priority, task.listId, task.recurrenceIntervalDays, task.recurrenceAfterCompletion
+            )
             val mapping = mappingDao.getByLocal(NocturnSyncLocalType.TASK.name, task.id)
             if (mapping != null && mapping.contentHash == hash) continue
             val remote = apiClient.upsertTask(
                 account.serverUrl, account.username, password,
                 uid = mapping?.remoteUid, title = task.title, notes = task.notes.takeIf { it.isNotBlank() },
                 dueEpochDay = task.dueEpochDay, dueEpochMillis = task.dueEpochMillis, allDay = task.allDay,
-                completed = task.completed, color = colorToHex(task.colorArgb), updatedAt = System.currentTimeMillis()
+                completed = task.completed, color = colorToHex(task.colorArgb),
+                priority = task.priority, listId = task.listId,
+                recurrenceIntervalDays = task.recurrenceIntervalDays, recurrenceAfterCompletion = task.recurrenceAfterCompletion,
+                updatedAt = System.currentTimeMillis()
             )
             mappingDao.upsert(
                 NocturnSyncMappingEntity(
                     id = mapping?.id ?: 0,
                     localType = NocturnSyncLocalType.TASK.name,
                     localId = task.id,
+                    remoteUid = remote.uid,
+                    remoteUpdatedAt = remote.updatedAt,
+                    contentHash = hash
+                )
+            )
+        }
+    }
+
+    private suspend fun pushSubtasks(account: CalDavAccountEntity, password: String) {
+        val subtasks = taskDao.getAllSubtasksOnce()
+        val existingIds = subtasks.map { it.id }.toHashSet()
+        for (mapping in mappingDao.getAllForType(NocturnSyncLocalType.SUBTASK.name)) {
+            if (mapping.localId !in existingIds) {
+                runCatching { apiClient.deleteSubtask(account.serverUrl, account.username, password, mapping.remoteUid) }
+                mappingDao.delete(mapping)
+            }
+        }
+        for (subtask in subtasks) {
+            val taskUid = remoteUidFor(NocturnSyncLocalType.TASK, subtask.taskId) ?: continue
+            val hash = subtaskHash(subtask.title, subtask.completed, subtask.sortOrder)
+            val mapping = mappingDao.getByLocal(NocturnSyncLocalType.SUBTASK.name, subtask.id)
+            if (mapping != null && mapping.contentHash == hash) continue
+            val remote = apiClient.upsertSubtask(
+                account.serverUrl, account.username, password,
+                uid = mapping?.remoteUid, taskUid = taskUid, title = subtask.title,
+                completed = subtask.completed, sortOrder = subtask.sortOrder, updatedAt = System.currentTimeMillis()
+            )
+            mappingDao.upsert(
+                NocturnSyncMappingEntity(
+                    id = mapping?.id ?: 0,
+                    localType = NocturnSyncLocalType.SUBTASK.name,
+                    localId = subtask.id,
+                    remoteUid = remote.uid,
+                    remoteUpdatedAt = remote.updatedAt,
+                    contentHash = hash
+                )
+            )
+        }
+    }
+
+    private suspend fun pushTaskReminders(account: CalDavAccountEntity, password: String) {
+        val reminders = taskDao.getAllTaskReminders()
+        val existingIds = reminders.map { it.id }.toHashSet()
+        for (mapping in mappingDao.getAllForType(NocturnSyncLocalType.TASK_REMINDER.name)) {
+            if (mapping.localId !in existingIds) {
+                runCatching { apiClient.deleteTaskReminder(account.serverUrl, account.username, password, mapping.remoteUid) }
+                mappingDao.delete(mapping)
+            }
+        }
+        for (reminder in reminders) {
+            val taskUid = remoteUidFor(NocturnSyncLocalType.TASK, reminder.taskId) ?: continue
+            val hash = taskReminderHash(reminder.minutesBefore, reminder.channel, reminder.emailAddress)
+            val mapping = mappingDao.getByLocal(NocturnSyncLocalType.TASK_REMINDER.name, reminder.id)
+            if (mapping != null && mapping.contentHash == hash) continue
+            val remote = apiClient.upsertTaskReminder(
+                account.serverUrl, account.username, password,
+                uid = mapping?.remoteUid, taskUid = taskUid, minutesBefore = reminder.minutesBefore,
+                channel = reminder.channel, emailAddress = reminder.emailAddress, updatedAt = System.currentTimeMillis()
+            )
+            mappingDao.upsert(
+                NocturnSyncMappingEntity(
+                    id = mapping?.id ?: 0,
+                    localType = NocturnSyncLocalType.TASK_REMINDER.name,
+                    localId = reminder.id,
                     remoteUid = remote.uid,
                     remoteUpdatedAt = remote.updatedAt,
                     contentHash = hash
@@ -335,6 +415,8 @@ class NocturnScheduleSyncRepository @Inject constructor(
         for (remote in changes.occurrences) applyRemoteOccurrence(remote)
         for (remote in changes.lessons) applyRemoteLesson(remote)
         for (remote in changes.tasks) applyRemoteTask(remote)
+        for (remote in changes.subtasks) applyRemoteSubtask(remote)
+        for (remote in changes.taskReminders) applyRemoteTaskReminder(remote)
 
         accountDao.update(account.copy(nocturnScheduleSyncToken = changes.serverTime))
     }
@@ -598,7 +680,10 @@ class NocturnScheduleSyncRepository @Inject constructor(
                     it.copy(
                         title = remote.title, notes = notes, dueEpochDay = remote.dueEpochDay,
                         dueEpochMillis = remote.dueEpochMillis, allDay = remote.allDay,
-                        completed = remote.completed, colorArgb = colorArgb
+                        completed = remote.completed, colorArgb = colorArgb,
+                        priority = remote.priority, listId = remote.listId,
+                        recurrenceIntervalDays = remote.recurrenceIntervalDays,
+                        recurrenceAfterCompletion = remote.recurrenceAfterCompletion
                     )
                 )
             }
@@ -608,7 +693,10 @@ class NocturnScheduleSyncRepository @Inject constructor(
                 TaskEntity(
                     title = remote.title, notes = notes, dueEpochDay = remote.dueEpochDay,
                     dueEpochMillis = remote.dueEpochMillis, allDay = remote.allDay,
-                    completed = remote.completed, colorArgb = colorArgb
+                    completed = remote.completed, colorArgb = colorArgb,
+                    priority = remote.priority, listId = remote.listId,
+                    recurrenceIntervalDays = remote.recurrenceIntervalDays,
+                    recurrenceAfterCompletion = remote.recurrenceAfterCompletion
                 )
             )
         }
@@ -619,7 +707,72 @@ class NocturnScheduleSyncRepository @Inject constructor(
                 localId = localId,
                 remoteUid = remote.uid,
                 remoteUpdatedAt = remote.updatedAt,
-                contentHash = taskHash(remote.title, notes, remote.dueEpochDay, remote.dueEpochMillis, remote.allDay, remote.completed, colorArgb)
+                contentHash = taskHash(
+                    remote.title, notes, remote.dueEpochDay, remote.dueEpochMillis, remote.allDay, remote.completed, colorArgb,
+                    remote.priority, remote.listId, remote.recurrenceIntervalDays, remote.recurrenceAfterCompletion
+                )
+            )
+        )
+    }
+
+    private suspend fun applyRemoteSubtask(remote: RemoteSubtask) {
+        val mapping = mappingDao.getByRemoteUid(remote.uid)
+        if (remote.deletedAt != null) {
+            if (mapping != null) {
+                taskDao.getAllSubtasksOnce().firstOrNull { it.id == mapping.localId }?.let { taskDao.deleteSubtask(it) }
+                mappingDao.delete(mapping)
+            }
+            return
+        }
+        if (mapping != null && mapping.remoteUpdatedAt >= remote.updatedAt) return
+        val taskId = remoteUidFor(NocturnSyncLocalType.TASK, remote.taskUid, byRemoteUid = true) ?: return
+        val localId = if (mapping != null) {
+            taskDao.getAllSubtasksOnce().firstOrNull { it.id == mapping.localId }?.let {
+                taskDao.updateSubtask(it.copy(taskId = taskId, title = remote.title, completed = remote.completed, sortOrder = remote.sortOrder))
+            }
+            mapping.localId
+        } else {
+            taskDao.insertSubtask(SubtaskEntity(taskId = taskId, title = remote.title, completed = remote.completed, sortOrder = remote.sortOrder))
+        }
+        mappingDao.upsert(
+            NocturnSyncMappingEntity(
+                id = mapping?.id ?: 0,
+                localType = NocturnSyncLocalType.SUBTASK.name,
+                localId = localId,
+                remoteUid = remote.uid,
+                remoteUpdatedAt = remote.updatedAt,
+                contentHash = subtaskHash(remote.title, remote.completed, remote.sortOrder)
+            )
+        )
+    }
+
+    private suspend fun applyRemoteTaskReminder(remote: RemoteTaskReminder) {
+        val mapping = mappingDao.getByRemoteUid(remote.uid)
+        if (remote.deletedAt != null) {
+            if (mapping != null) {
+                taskDao.getTaskReminderById(mapping.localId)?.let { taskDao.deleteTaskReminder(it) }
+                mappingDao.delete(mapping)
+            }
+            return
+        }
+        if (mapping != null && mapping.remoteUpdatedAt >= remote.updatedAt) return
+        val taskId = remoteUidFor(NocturnSyncLocalType.TASK, remote.taskUid, byRemoteUid = true) ?: return
+        // TaskReminderEntity has no UPDATE DAO method (reminders are normally replaced
+        // wholesale when a task's reminder list is edited) - delete + reinsert on change.
+        val localId = if (mapping != null) {
+            taskDao.getTaskReminderById(mapping.localId)?.let { taskDao.deleteTaskReminder(it) }
+            taskDao.insertTaskReminder(TaskReminderEntity(taskId = taskId, minutesBefore = remote.minutesBefore, channel = remote.channel, emailAddress = remote.emailAddress))
+        } else {
+            taskDao.insertTaskReminder(TaskReminderEntity(taskId = taskId, minutesBefore = remote.minutesBefore, channel = remote.channel, emailAddress = remote.emailAddress))
+        }
+        mappingDao.upsert(
+            NocturnSyncMappingEntity(
+                id = mapping?.id ?: 0,
+                localType = NocturnSyncLocalType.TASK_REMINDER.name,
+                localId = localId,
+                remoteUid = remote.uid,
+                remoteUpdatedAt = remote.updatedAt,
+                contentHash = taskReminderHash(remote.minutesBefore, remote.channel, remote.emailAddress)
             )
         )
     }
@@ -650,8 +803,15 @@ class NocturnScheduleSyncRepository @Inject constructor(
     ): Int = "$weekday|$name|$colorArgb|$startHour|$startMinute|$durationMinutes|$earliestWakeOffsetMinutes|$latestWakeupOffsetMinutes".hashCode()
 
     private fun taskHash(
-        title: String, notes: String, dueEpochDay: Long, dueEpochMillis: Long?, allDay: Boolean, completed: Boolean, colorArgb: Int
-    ): Int = "$title|$notes|$dueEpochDay|$dueEpochMillis|$allDay|$completed|$colorArgb".hashCode()
+        title: String, notes: String, dueEpochDay: Long, dueEpochMillis: Long?, allDay: Boolean, completed: Boolean, colorArgb: Int,
+        priority: Int, listId: Long?, recurrenceIntervalDays: Int?, recurrenceAfterCompletion: Boolean
+    ): Int = "$title|$notes|$dueEpochDay|$dueEpochMillis|$allDay|$completed|$colorArgb|$priority|$listId|$recurrenceIntervalDays|$recurrenceAfterCompletion".hashCode()
+
+    private fun subtaskHash(title: String, completed: Boolean, sortOrder: Int): Int =
+        "$title|$completed|$sortOrder".hashCode()
+
+    private fun taskReminderHash(minutesBefore: Int, channel: String, emailAddress: String?): Int =
+        "$minutesBefore|$channel|$emailAddress".hashCode()
 
     private fun colorToHex(argb: Int): String = String.format("#%06X", argb and 0xFFFFFF)
 

@@ -37,6 +37,14 @@ use ReturnTypeWillChange;
  * @method void setCompleted(bool $completed)
  * @method string getColor()
  * @method void setColor(string $color)
+ * @method int getPriority()
+ * @method void setPriority(int $priority)
+ * @method int|null getListId()
+ * @method void setListId(?int $listId)
+ * @method int|null getRecurrenceIntervalDays()
+ * @method void setRecurrenceIntervalDays(?int $recurrenceIntervalDays)
+ * @method bool getRecurrenceAfterCompletion()
+ * @method void setRecurrenceAfterCompletion(bool $recurrenceAfterCompletion)
  * @method int getCreatedAt()
  * @method void setCreatedAt(int $createdAt)
  * @method int getUpdatedAt()
@@ -73,6 +81,18 @@ class NocturnTask extends Entity implements JsonSerializable {
 	protected $color = '#4CAF50';
 
 	/** @var int */
+	protected $priority = 0;
+
+	/** @var int|null */
+	protected $listId;
+
+	/** @var int|null */
+	protected $recurrenceIntervalDays;
+
+	/** @var bool */
+	protected $recurrenceAfterCompletion = false;
+
+	/** @var int */
 	protected $createdAt;
 
 	/** @var int */
@@ -86,6 +106,10 @@ class NocturnTask extends Entity implements JsonSerializable {
 		$this->addType('dueEpochMillis', Types::BIGINT);
 		$this->addType('allDay', Types::BOOLEAN);
 		$this->addType('completed', Types::BOOLEAN);
+		$this->addType('priority', Types::SMALLINT);
+		$this->addType('listId', Types::BIGINT);
+		$this->addType('recurrenceIntervalDays', Types::INTEGER);
+		$this->addType('recurrenceAfterCompletion', Types::BOOLEAN);
 		$this->addType('createdAt', Types::BIGINT);
 		$this->addType('updatedAt', Types::BIGINT);
 		$this->addType('deletedAt', Types::BIGINT);
@@ -103,6 +127,10 @@ class NocturnTask extends Entity implements JsonSerializable {
 			'allDay' => $this->getAllDay(),
 			'completed' => $this->getCompleted(),
 			'color' => $this->getColor(),
+			'priority' => $this->getPriority(),
+			'listId' => $this->getListId(),
+			'recurrenceIntervalDays' => $this->getRecurrenceIntervalDays(),
+			'recurrenceAfterCompletion' => $this->getRecurrenceAfterCompletion(),
 			'createdAt' => $this->getCreatedAt(),
 			'updatedAt' => $this->getUpdatedAt(),
 			'deletedAt' => $this->getDeletedAt(),

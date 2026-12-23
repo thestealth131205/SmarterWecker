@@ -412,13 +412,13 @@ fun AddAppointmentScreen(
     }
 }
 
-private enum class ReminderUnit(val label: String, val minutesPerUnit: Int) {
+internal enum class ReminderUnit(val label: String, val minutesPerUnit: Int) {
     MINUTES("Minuten", 1),
     HOURS("Stunden", 60),
     DAYS("Tage", 24 * 60)
 }
 
-private fun describeReminder(reminder: PendingReminder): String {
+internal fun describeReminder(reminder: PendingReminder): String {
     val timeLabel = when {
         reminder.minutesBefore % (24 * 60) == 0 && reminder.minutesBefore >= 24 * 60 -> {
             val days = reminder.minutesBefore / (24 * 60)
@@ -439,7 +439,7 @@ private fun describeReminder(reminder: PendingReminder): String {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun AddReminderDialog(
+internal fun AddReminderDialog(
     onSearchEmail: suspend (String) -> List<ContactEmailSuggestion>,
     onConfirm: (PendingReminder) -> Unit,
     onDismiss: () -> Unit

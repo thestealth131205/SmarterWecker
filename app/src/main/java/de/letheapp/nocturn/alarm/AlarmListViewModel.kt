@@ -135,6 +135,7 @@ class AlarmListViewModel @Inject constructor(
         viewModelScope.launch {
             alarmScheduler.cancel(alarm.id)
             alarmRepository.delete(alarm)
+            calendarRepository.unlinkTasksFromAlarm(alarm.id)
         }
     }
 

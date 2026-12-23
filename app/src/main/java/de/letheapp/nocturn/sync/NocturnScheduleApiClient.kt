@@ -78,6 +78,30 @@ data class RemoteTask(
     val allDay: Boolean,
     val completed: Boolean,
     val color: String,
+    val priority: Int,
+    val listId: Long?,
+    val recurrenceIntervalDays: Int?,
+    val recurrenceAfterCompletion: Boolean,
+    val updatedAt: Long,
+    val deletedAt: Long?
+)
+
+data class RemoteSubtask(
+    val uid: String,
+    val taskUid: String,
+    val title: String,
+    val completed: Boolean,
+    val sortOrder: Int,
+    val updatedAt: Long,
+    val deletedAt: Long?
+)
+
+data class RemoteTaskReminder(
+    val uid: String,
+    val taskUid: String,
+    val minutesBefore: Int,
+    val channel: String,
+    val emailAddress: String?,
     val updatedAt: Long,
     val deletedAt: Long?
 )
@@ -90,6 +114,8 @@ data class RemoteScheduleChanges(
     val occurrences: List<RemoteOccurrence>,
     val lessons: List<RemoteLesson>,
     val tasks: List<RemoteTask>,
+    val subtasks: List<RemoteSubtask>,
+    val taskReminders: List<RemoteTaskReminder>,
     val serverTime: Long
 )
 
@@ -156,6 +182,8 @@ class NocturnScheduleApiClient @Inject constructor() {
             occurrences = data.getJSONArray("occurrences").map(::parseOccurrence),
             lessons = data.optJSONArray("lessons")?.map(::parseLesson).orEmpty(),
             tasks = data.optJSONArray("tasks")?.map(::parseTask).orEmpty(),
+            subtasks = data.optJSONArray("subtasks")?.map(::parseSubtask).orEmpty(),
+            taskReminders = data.optJSONArray("taskReminders")?.map(::parseTaskReminder).orEmpty(),
             serverTime = data.getLong("serverTime")
         )
     }
@@ -209,6 +237,10 @@ class NocturnScheduleApiClient @Inject constructor() {
         allDay: Boolean,
         completed: Boolean,
         color: String,
+        priority: Int,
+        listId: Long?,
+        recurrenceIntervalDays: Int?,
+        recurrenceAfterCompletion: Boolean,
         updatedAt: Long?
     ): RemoteTask {
         val body = formBody {
@@ -220,6 +252,10 @@ class NocturnScheduleApiClient @Inject constructor() {
             add("allDay", allDay.toString())
             add("completed", completed.toString())
             add("color", color)
+            add("priority", priority.toString())
+            listId?.let { add("listId", it.toString()) }
+            recurrenceIntervalDays?.let { add("recurrenceIntervalDays", it.toString()) }
+            add("recurrenceAfterCompletion", recurrenceAfterCompletion.toString())
             updatedAt?.let { add("updatedAt", it.toString()) }
         }
         val json = request(serverUrl, username, password, "POST", "tasks", body)
@@ -228,6 +264,60 @@ class NocturnScheduleApiClient @Inject constructor() {
 
     suspend fun deleteTask(serverUrl: String, username: String, password: String, uid: String) {
         request(serverUrl, username, password, "DELETE", "tasks/${encode(uid)}", null)
+    }
+
+    suspend fun upsertSubtask(
+        serverUrl: String,
+        username: String,
+        password: String,
+        uid: String?,
+        taskUid: String,
+        title: String,
+        completed: Boolean,
+        sortOrder: Int,
+        updatedAt: Long?
+    ): RemoteSubtask {
+        val body = formBody {
+            uid?.let { add("uid", it) }
+            add("taskUid", taskUid)
+            add("title", title)
+            add("completed", completed.toString())
+            add("sortOrder", sortOrder.toString())
+            updatedAt?.let { add("updatedAt", it.toString()) }
+        }
+        val json = request(serverUrl, username, password, "POST", "subtasks", body)
+        return parseSubtask(json.getJSONObject("data"))
+    }
+
+    suspend fun deleteSubtask(serverUrl: String, username: String, password: String, uid: String) {
+        request(serverUrl, username, password, "DELETE", "subtasks/${encode(uid)}", null)
+    }
+
+    suspend fun upsertTaskReminder(
+        serverUrl: String,
+        username: String,
+        password: String,
+        uid: String?,
+        taskUid: String,
+        minutesBefore: Int,
+        channel: String,
+        emailAddress: String?,
+        updatedAt: Long?
+    ): RemoteTaskReminder {
+        val body = formBody {
+            uid?.let { add("uid", it) }
+            add("taskUid", taskUid)
+            add("minutesBefore", minutesBefore.toString())
+            add("channel", channel)
+            emailAddress?.let { add("emailAddress", it) }
+            updatedAt?.let { add("updatedAt", it.toString()) }
+        }
+        val json = request(serverUrl, username, password, "POST", "task-reminders", body)
+        return parseTaskReminder(json.getJSONObject("data"))
+    }
+
+    suspend fun deleteTaskReminder(serverUrl: String, username: String, password: String, uid: String) {
+        request(serverUrl, username, password, "DELETE", "task-reminders/${encode(uid)}", null)
     }
 
     suspend fun upsertJob(serverUrl: String, username: String, password: String, uid: String?, name: String, mode: String, updatedAt: Long?): RemoteJob {
@@ -394,6 +484,30 @@ class NocturnScheduleApiClient @Inject constructor() {
         allDay = o.getBoolean("allDay"),
         completed = o.getBoolean("completed"),
         color = o.getString("color"),
+        priority = if (o.has("priority")) o.getInt("priority") else 0,
+        listId = o.optLongOrNull("listId"),
+        recurrenceIntervalDays = o.optIntOrNull("recurrenceIntervalDays"),
+        recurrenceAfterCompletion = o.optBoolean("recurrenceAfterCompletion", false),
+        updatedAt = o.getLong("updatedAt"),
+        deletedAt = o.optLongOrNull("deletedAt")
+    )
+
+    private fun parseSubtask(o: JSONObject) = RemoteSubtask(
+        uid = o.getString("uid"),
+        taskUid = o.getString("taskUid"),
+        title = o.getString("title"),
+        completed = o.getBoolean("completed"),
+        sortOrder = o.optInt("sortOrder", 0),
+        updatedAt = o.getLong("updatedAt"),
+        deletedAt = o.optLongOrNull("deletedAt")
+    )
+
+    private fun parseTaskReminder(o: JSONObject) = RemoteTaskReminder(
+        uid = o.getString("uid"),
+        taskUid = o.getString("taskUid"),
+        minutesBefore = o.getInt("minutesBefore"),
+        channel = o.optString("channel", "notification"),
+        emailAddress = o.optStringOrNull("emailAddress"),
         updatedAt = o.getLong("updatedAt"),
         deletedAt = o.optLongOrNull("deletedAt")
     )
@@ -479,3 +593,6 @@ private fun JSONObject.optLongOrNull(name: String): Long? =
 
 private fun JSONObject.optStringOrNull(name: String): String? =
     if (isNull(name) || !has(name)) null else getString(name)
+
+private fun JSONObject.optIntOrNull(name: String): Int? =
+    if (isNull(name) || !has(name)) null else getInt(name)
