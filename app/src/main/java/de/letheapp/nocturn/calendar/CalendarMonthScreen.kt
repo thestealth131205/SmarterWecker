@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.BeachAccess
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CalendarViewWeek
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
@@ -132,6 +133,7 @@ fun CalendarMonthScreen(
     onAddShift: (LocalDate) -> Unit,
     onAddTask: (LocalDate) -> Unit,
     onOpenDay: (LocalDate) -> Unit,
+    onOpenWeek: () -> Unit,
     onOpenExport: () -> Unit,
     onOpenCalendarTemplates: () -> Unit,
     onOpenHolidaySettings: () -> Unit,
@@ -406,6 +408,11 @@ fun CalendarMonthScreen(
                         IconButton(onClick = viewModel::nextMonth) {
                             Icon(Icons.Filled.ChevronRight, contentDescription = "Nächster Monat")
                         }
+                        if (!editMode) {
+                            IconButton(onClick = onOpenWeek) {
+                                Icon(Icons.Filled.CalendarViewWeek, contentDescription = "Wochenansicht")
+                            }
+                        }
                         if (editMode) {
                             IconButton(
                                 onClick = { showDeleteDaysConfirm = true },
@@ -617,7 +624,7 @@ fun CalendarMonthScreen(
                                                 }
                                             } else {
                                                 selectedDay = date
-                                                if (entriesByDay[date].orEmpty().isNotEmpty()) onOpenDay(date)
+                                                onOpenDay(date)
                                             }
                                         }
                                     },
@@ -1522,7 +1529,7 @@ private fun DayCell(
  * Farbauswahl — weißer Text direkt darauf wäre kaum noch lesbar. Wählt je nach Helligkeit des
  * Hintergrunds dunklen oder hellen Text statt fest Weiß.
  */
-private fun readableLabelColor(background: Color): Color {
+internal fun readableLabelColor(background: Color): Color {
     val luminance = 0.299 * background.red + 0.587 * background.green + 0.114 * background.blue
     return if (luminance > 0.6) Color(0xFF212121) else Color.White
 }

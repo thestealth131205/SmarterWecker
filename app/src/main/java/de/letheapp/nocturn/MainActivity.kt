@@ -20,6 +20,7 @@ import de.letheapp.nocturn.calendar.AddShiftEntryScreen
 import de.letheapp.nocturn.calendar.AddTaskScreen
 import de.letheapp.nocturn.calendar.CalendarDayScreen
 import de.letheapp.nocturn.calendar.CalendarMonthScreen
+import de.letheapp.nocturn.calendar.CalendarWeekScreen
 import de.letheapp.nocturn.calendar.JobDetailScreen
 import de.letheapp.nocturn.calendar.JobListScreen
 import de.letheapp.nocturn.calendar.RotationEditorScreen
@@ -61,6 +62,7 @@ private const val ROUTE_JOB_DETAIL = "jobDetail/{jobId}/{jobName}/{openShiftId}"
 private const val ROUTE_ROTATION_EDITOR = "rotationEditor/{jobId}/{rotationId}/{fromWizard}"
 private const val ROUTE_SHIFT_SETUP = "shiftSetup/{jobId}"
 private const val ROUTE_CALENDAR_MONTH = "calendarMonth"
+private const val ROUTE_CALENDAR_WEEK = "calendarWeek"
 private const val ROUTE_CALENDAR_DAY = "calendarDay/{epochDay}"
 /** Letztes Segment ist optional (0 = Neuanlage statt Bearbeiten), siehe Tagesansicht-"bearbeiten". */
 private const val ROUTE_CALENDAR_ADD_APPOINTMENT = "calendarAddAppointment/{epochDay}/{appointmentId}"
@@ -281,6 +283,7 @@ private fun NocturnNavHost(
                 onAddTask = { date -> navController.navigate("calendarAddTask/${date.toEpochDay()}/0") },
                 onAddShift = { date -> navController.navigate("calendarAddShift/${date.toEpochDay()}") },
                 onOpenDay = { date -> navController.navigate("calendarDay/${date.toEpochDay()}") },
+                onOpenWeek = { navController.navigate(ROUTE_CALENDAR_WEEK) },
                 onOpenExport = { navController.navigate(ROUTE_CALENDAR_EXPORT) },
                 onOpenCalendarTemplates = { navController.navigate(ROUTE_JOB_LIST) },
                 onOpenHolidaySettings = { navController.navigate(ROUTE_HOLIDAY_SETTINGS) },
@@ -292,6 +295,15 @@ private fun NocturnNavHost(
                     val encodedName = URLEncoder.encode(jobName, "UTF-8")
                     navController.navigate("jobDetail/$jobId/$encodedName/0")
                 },
+                onSelectTab = onSelectTab
+            )
+        }
+
+        composable(ROUTE_CALENDAR_WEEK) {
+            CalendarWeekScreen(
+                onBack = { navController.popBackStack() },
+                onOpenMonth = { navController.popBackStack() },
+                onOpenDay = { date -> navController.navigate("calendarDay/${date.toEpochDay()}") },
                 onSelectTab = onSelectTab
             )
         }

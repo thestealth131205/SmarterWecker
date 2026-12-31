@@ -8,14 +8,12 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import de.letheapp.nocturn.contacts.ContactBirthdayRepository
-import de.letheapp.nocturn.data.db.HolidayType
 import de.letheapp.nocturn.data.db.ImportedCalendarEntity
 import de.letheapp.nocturn.data.db.JobEntity
 import de.letheapp.nocturn.data.db.JobMode
 import de.letheapp.nocturn.data.db.ShiftEntity
 import de.letheapp.nocturn.data.repository.CalendarRepository
 import de.letheapp.nocturn.holidays.HolidayRepository
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,9 +21,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -138,133 +133,10 @@ class CalendarMonthViewModel @Inject constructor(
             .flatMapLatest { (month, settings) ->
                 val fromEpochDay = monthGridStart(month).toEpochDay()
                 val toEpochDay = fromEpochDay + 7 * monthGridWeeks(month) - 1
-
-                val shiftAndAppointmentFlow = combine(
-                    calendarRepository.observeCalendarEntries(fromEpochDay, toEpochDay),
-                    calendarRepository.observeAllShifts(),
-                    calendarRepository.observeJobs(),
-                    calendarRepository.observeAppointments(fromEpochDay, toEpochDay)
-                ) { entries, shifts, jobs, appointments ->
-                    val shiftsById = shifts.associateBy { it.id }
-                    val jobsById = jobs.associateBy { it.id }
-
-                    val shiftEntries = entries.mapNotNull { entry ->
-                        val shiftId = entry.shiftId ?: return@mapNotNull null
-                        val shift = shiftsById[shiftId] ?: return@mapNotNull null
-                        val jobName = jobsById[entry.jobId]?.name.orEmpty()
-                        LocalDate.ofEpochDay(entry.dateEpochDay) to
-                            (ShiftDayEntry(jobName = jobName, shiftName = shift.name, colorArgb = shift.colorArgb) as CalendarDayEntry)
-                    }
-
-                    val appointmentEntries = appointments.flatMap { appointment ->
-                        (appointment.startEpochDay..appointment.endEpochDay)
-                            .filter { it in fromEpochDay..toEpochDay }
-                            .map { epochDay ->
-                                LocalDate.ofEpochDay(epochDay) to
-                                    (AppointmentDayEntry(
-                                        appointmentId = appointment.id,
-                                        title = appointment.title,
-                                        priority = appointment.priority,
-                                        colorArgb = appointment.colorArgb
-                                    ) as CalendarDayEntry)
-                            }
-                    }
-
-                    shiftEntries + appointmentEntries
-                }
-
-                val manualShiftFlow = combine(
-                    calendarRepository.observeManualShifts(fromEpochDay, toEpochDay),
-                    calendarRepository.observeAllShifts(),
-                    calendarRepository.observeJobs()
-                ) { manualEntries, shifts, jobs ->
-                    val shiftsById = shifts.associateBy { it.id }
-                    val jobsById = jobs.associateBy { it.id }
-                    manualEntries.mapNotNull { entry ->
-                        val shift = shiftsById[entry.shiftId] ?: return@mapNotNull null
-                        val jobName = jobsById[entry.jobId]?.name.orEmpty()
-                        LocalDate.ofEpochDay(entry.dateEpochDay) to
-                            (ShiftDayEntry(jobName = jobName, shiftName = shift.name, colorArgb = shift.colorArgb) as CalendarDayEntry)
-                    }
-                }
-
-                val holidayFlow = if (settings != null && (settings.showPublicHolidays || settings.showSchoolHolidays)) {
-                    holidayRepository.observeHolidays(settings.subdivisionCode, fromEpochDay, toEpochDay).map { holidays ->
-                        holidays
-                            .filter {
-                                (it.type == HolidayType.PUBLIC.name && settings.showPublicHolidays) ||
-                                    (it.type == HolidayType.SCHOOL.name && settings.showSchoolHolidays)
-                            }
-                            .flatMap { holiday ->
-                                (maxOf(holiday.startEpochDay, fromEpochDay)..minOf(holiday.endEpochDay, toEpochDay))
-                                    .map { epochDay ->
-                                        val isSchool = holiday.type == HolidayType.SCHOOL.name
-                                        LocalDate.ofEpochDay(epochDay) to
-                                            (HolidayDayEntry(
-                                                name = holiday.name,
-                                                isSchoolHoliday = isSchool,
-                                                colorArgb = if (isSchool) SCHOOL_HOLIDAY_COLOR_ARGB else PUBLIC_HOLIDAY_COLOR_ARGB
-                                            ) as CalendarDayEntry)
-                                    }
-                            }
-                    }
-                } else {
-                    flowOf(emptyList())
-                }
-
-                val birthdayFlow = flow {
-                    emit(contactBirthdayRepository.birthdaysInRange(fromEpochDay, toEpochDay))
-                }.flowOn(Dispatchers.IO).map { birthdays ->
-                    birthdays.map { (date, birthday) ->
-                        date to (BirthdayDayEntry(
-                            contactName = birthday.displayName,
-                            photoUri = birthday.photoUri,
-                            age = birthday.year?.let { date.year - it }?.takeIf { it > 0 },
-                            colorArgb = BIRTHDAY_COLOR_ARGB
-                        ) as CalendarDayEntry)
-                    }
-                }
-
-                val taskFlow = calendarRepository.observeTasks(fromEpochDay, toEpochDay).map { tasks ->
-                    tasks.map { task ->
-                        LocalDate.ofEpochDay(task.dueEpochDay) to
-                            (TaskDayEntry(
-                                taskId = task.id,
-                                title = task.title,
-                                completed = task.completed,
-                                colorArgb = task.colorArgb
-                            ) as CalendarDayEntry)
-                    }
-                }
-
-                val fromMillis = LocalDate.ofEpochDay(fromEpochDay).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-                val toMillis = LocalDate.ofEpochDay(toEpochDay).plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-                val importedFlow = icsImportRepository.observeVisibleEvents(fromMillis, toMillis).map { events ->
-                    events.flatMap { event ->
-                        val startDay = maxOf(
-                            java.time.Instant.ofEpochMilli(event.startEpochMillis).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay(),
-                            fromEpochDay
-                        )
-                        val endDay = minOf(
-                            java.time.Instant.ofEpochMilli(event.endEpochMillis).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toEpochDay(),
-                            toEpochDay
-                        )
-                        (startDay..endDay).map { epochDay ->
-                            LocalDate.ofEpochDay(epochDay) to
-                                (ImportedCalendarDayEntry(
-                                    title = event.title,
-                                    location = event.location,
-                                    colorArgb = event.colorArgb
-                                ) as CalendarDayEntry)
-                        }
-                    }
-                }
-
-                combine(shiftAndAppointmentFlow, manualShiftFlow, holidayFlow, birthdayFlow, taskFlow) { a, b, c, d, e ->
-                    a + b + c + d + e
-                }.combine(importedFlow) { rest, imported ->
-                    (rest + imported).groupBy({ it.first }, { it.second })
-                }
+                CalendarEntriesLoader.entriesFlowFor(
+                    calendarRepository, holidayRepository, contactBirthdayRepository, icsImportRepository,
+                    fromEpochDay, toEpochDay, settings
+                )
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
